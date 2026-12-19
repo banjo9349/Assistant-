@@ -1870,6 +1870,7 @@ window.addEventListener("unhandledrejection", function (event) {
         <div class="xl-inline-ratio"><span>×</span><input type="number" inputmode="decimal" step="any" min="0" id="ratio-input" value="1" oninput="onRatioInput(this.value)"></div>
         <button class="b ghost" onclick="resetRatio()">↩︎ ×1</button>
         <button class="b ghost" onclick="clearAll()">ล้าง</button>
+        <button type="button" class="b ghost" onclick="openLinkedExcelEditor('recipe')" title="เปิดตารางปรับสูตรใน Excel Editor เต็มรูปแบบ (แก้ไข ลากคลุม ใส่สูตร และซิงค์กลับอัตโนมัติ)">📊 Excel เต็ม</button>
       </div>
       <details class="xl-more-tools">
         <summary>เครื่องมือตาราง / สแกน / สีรายการ</summary>
@@ -2137,6 +2138,7 @@ window.addEventListener("unhandledrejection", function (event) {
       <button type="button" class="b ghost compact" onclick="createBlankExcelWorkbook()">＋ สร้างตารางเปล่า</button>
       <button type="button" class="b ghost compact" onclick="loadStockIntoExcel()">📥 ดึงสต็อกเข้าตาราง</button>
       <button type="button" class="b ghost compact" onclick="loadQuickOrderIntoExcel()">🛒 ดึงสั่งซื้อเข้าตาราง</button>
+      <button type="button" class="b ghost compact" onclick="loadRecipeIntoExcel(false)">🍳 ดึงสูตรเข้าตาราง</button>
       <button type="button" class="b save compact" onclick="exportExcelWorkbook()">⬇️ ส่งออก .xlsx</button>
     </div>
 
@@ -4413,22 +4415,78 @@ function loadQuickOrderIntoExcel(reuseExisting){
   renderExcelWorkbook();
   excelStatus("ดึง "+(stock||[]).length+" รายการจากหน้าสั่งซื้อเข้าชีตเชื่อมแล้ว · แก้ไขแล้วซิงค์กลับหน้าสั่งซื้ออัตโนมัติ");
 }
+function loadRecipeIntoExcel(reuseExisting){
+  if(!excelBook)excelBook={version:1,sourceName:"Ss_Recipe.xlsx",sheets:[],activeSheet:0};
+  const cells={};
+  const curRatio=(typeof ratio==="number"&&ratio>0)?ratio:1;
+  const rName=(($("rname")?.value)||"").trim();
+  const headers=["ลำดับ","วัตถุดิบ","สูตรเดิม (g)","สูตรปรับ (g)","หน่วย","กลุ่ม","หมายเหตุ"];
+  headers.forEach((h,c)=>{cells[excelEncode(0,c)]={v:h,f:"",t:"s",s:_excelHeaderStyle(c,[2,3])};});
+  const list=(Array.isArray(rows)?rows:[]);
+  list.forEach((it,i)=>{
+    const r=i+1,rn=r+1;
+    const origNum=it.orig===""||it.orig==null?0:Number(it.orig);
+    const adjVal=Number.isFinite(origNum)?Math.round(origNum*curRatio*100)/100:0;
+    const grpLabel=(typeof isHerb==="function"&&isHerb(it))?"ผักสด":"ซอส/หลัก";
+    cells[excelEncode(r,0)]={v:i+1,f:"",t:"n"};
+    cells[excelEncode(r,1)]={v:it.name||"",f:"",t:"s"};
+    cells[excelEncode(r,2)]={v:it.orig===""||it.orig==null?"":origNum,f:"",t:it.orig===""||it.orig==null?"s":"n"};
+    cells[excelEncode(r,3)]={v:adjVal,f:`ROUND(C${rn}*${curRatio},2)`,t:"n"};
+    cells[excelEncode(r,4)]={v:it.unit||"กรัม",f:"",t:"s"};
+    cells[excelEncode(r,5)]={v:grpLabel,f:"",t:"s"};
+    cells[excelEncode(r,6)]={v:it.note||"",f:"",t:"s"};
+  });
+  const sumR=list.length+1;
+  const endRow=Math.max(2,list.length+1);
+  if(list.length){
+    cells[excelEncode(sumR,0)]={v:"∑",f:"",t:"s",s:{font:{bold:true},alignment:{horizontal:"center"}}};
+    cells[excelEncode(sumR,1)]={v:"รวมทั้งหมด",f:"",t:"s",s:{font:{bold:true}}};
+    cells[excelEncode(sumR,2)]={v:list.reduce((a,x)=>a+(Number(x.orig)||0),0),f:`SUM(C2:C${endRow})`,t:"n",s:{font:{bold:true}}};
+    cells[excelEncode(sumR,3)]={v:Math.round(list.reduce((a,x)=>a+(Number(x.orig)||0)*curRatio,0)*100)/100,f:`SUM(D2:D${endRow})`,t:"n",s:{font:{bold:true}}};
+  }
+  const sheetName=rName?("สูตร_"+rName).slice(0,24):"สูตรอาหาร (เชื่อมแอป)";
+  const sheetObj={
+    name:sheetName,
+    ref:"A1:G"+(sumR+1),
+    cells,
+    merges:[],
+    cols:[{wch:6},{wch:24},{wch:12},{wch:12},{wch:9},{wch:11},{wch:16}],
+    rows:[],
+    linkedTo:"recipe",
+    autoSync:true
+  };
+  const existingIdx=reuseExisting?excelBook.sheets.findIndex(s=>s.linkedTo==="recipe"):-1;
+  _excelSuspendSync=true;
+  if(existingIdx>=0){excelPushUndo();excelBook.sheets[existingIdx]=sheetObj;excelSheetIndex=existingIdx;}
+  else{
+    if(!reuseExisting&&excelBook.sheets.some(s=>s.name===sheetObj.name)){
+      sheetObj.name=(sheetObj.name.slice(0,20)+"_"+(excelBook.sheets.length+1));
+    }
+    excelBook.sheets.push(sheetObj);
+    excelSheetIndex=excelBook.sheets.length-1;
+  }
+  excelSelected="A1";excelSelStart={r:0,c:0};excelSelEnd={r:0,c:0};
+  excelSave();_excelSuspendSync=false;
+  renderExcelWorkbook();
+  excelStatus("ดึง "+list.length+" รายการจากหน้าปรับสูตรเข้า Excel Editor แล้ว · แก้ไขแล้วซิงค์กลับอัตโนมัติ (×"+curRatio+")");
+}
 function openLinkedExcelEditor(kind){
   if(kind==="quick")loadQuickOrderIntoExcel(true);
   else if(kind==="beef")loadBeefIntoExcel(true);
+  else if(kind==="recipe")loadRecipeIntoExcel(true);
   else loadStockIntoExcel(true);
   openExcelWorkspaceTab();
-  toast(kind==="quick"?"เปิดตารางสั่งซื้อใน Excel Editor เต็มรูปแบบแล้ว (ซิงค์อัตโนมัติ)":kind==="beef"?"เปิดตารางสต็อกเนื้อวัว (ฟรีซ/วอร์ม) ใน Excel Editor แล้ว (ซิงค์อัตโนมัติ)":"เปิดตารางสต็อกใน Excel Editor เต็มรูปแบบแล้ว (ซิงค์อัตโนมัติ)");
+  toast(kind==="recipe"?"เปิดตารางปรับสูตรใน Excel Editor เต็มรูปแบบแล้ว (ซิงค์อัตโนมัติ)":kind==="quick"?"เปิดตารางสั่งซื้อใน Excel Editor เต็มรูปแบบแล้ว (ซิงค์อัตโนมัติ)":kind==="beef"?"เปิดตารางสต็อกเนื้อวัว (ฟรีซ/วอร์ม) ใน Excel Editor แล้ว (ซิงค์อัตโนมัติ)":"เปิดตารางสต็อกใน Excel Editor เต็มรูปแบบแล้ว (ซิงค์อัตโนมัติ)");
 }
 function renderExcelLinkBar(){
   const bar=$("xlr-link-bar"),sh=excelSheet();
   if(!bar)return;
   if(!sh?.linkedTo){bar.classList.remove("on");bar.innerHTML="";return;}
-  const isQuick=sh.linkedTo==="quick",isBeef=sh.linkedTo==="beef";
-  const label=isBeef?"เชื่อมกับสต็อกเนื้อวัว (ฟรีซ/วอร์ม)":isQuick?"เชื่อมกับหน้าสั่งซื้อ (Order)":"เชื่อมกับหน้าสต็อก (Stock)";
-  const btnSync=isBeef?"🔄 ซิงค์กลับสต็อกเนื้อ":isQuick?"🔄 ซิงค์กลับสั่งซื้อ":"🔄 ซิงค์กลับสต็อก";
-  const goFn=isBeef?"showTab('stock');setSubSheet('stock','beef');renderBeefStock()":isQuick?"showTab('quick')":"showTab('stock');setSubSheet('stock','balance')";
-  const goLabel=isBeef?"↗ ไปสต็อกเนื้อ":isQuick?"↗ ไปหน้าสั่งซื้อ":"↗ ไปหน้าสต็อก";
+  const isQuick=sh.linkedTo==="quick",isBeef=sh.linkedTo==="beef",isRecipe=sh.linkedTo==="recipe";
+  const label=isRecipe?"เชื่อมกับหน้าปรับสูตร (Recipe)":isBeef?"เชื่อมกับสต็อกเนื้อวัว (ฟรีซ/วอร์ม)":isQuick?"เชื่อมกับหน้าสั่งซื้อ (Order)":"เชื่อมกับหน้าสต็อก (Stock)";
+  const btnSync=isRecipe?"🔄 ซิงค์กลับปรับสูตร":isBeef?"🔄 ซิงค์กลับสต็อกเนื้อ":isQuick?"🔄 ซิงค์กลับสั่งซื้อ":"🔄 ซิงค์กลับสต็อก";
+  const goFn=isRecipe?"showTab('recipe');setSubSheet('recipe','items')":isBeef?"showTab('stock');setSubSheet('stock','beef');renderBeefStock()":isQuick?"showTab('quick')":"showTab('stock');setSubSheet('stock','balance')";
+  const goLabel=isRecipe?"↗ ไปหน้าปรับสูตร":isBeef?"↗ ไปสต็อกเนื้อ":isQuick?"↗ ไปหน้าสั่งซื้อ":"↗ ไปหน้าสต็อก";
   bar.classList.add("on");
   bar.innerHTML=`<span class="xlr-link-badge">🔗 ${label}</span>
     <label><input type="checkbox" ${sh.autoSync?"checked":""} onchange="toggleExcelAutoSync(this.checked)"> ซิงค์อัตโนมัติเมื่อแก้ไข</label>
@@ -4478,6 +4536,33 @@ function syncExcelToApp(silent){
   const oldByName=new Map();
   (stock||[]).forEach(it=>{const k=(it.name||"").trim();if(k&&!oldByName.has(k))oldByName.set(k,it);});
   const newStock=[];
+  if(sh.linkedTo==="recipe"){
+    const oldByName=new Map();
+    (Array.isArray(rows)?rows:[]).forEach(it=>{const k=(it.name||"").trim();if(k&&!oldByName.has(k))oldByName.set(k,it);});
+    const newRows=[];
+    for(let r=1;r<dim.rows;r++){
+      const name=_excelValStr(sh,r,1);
+      if(!name||/^(รวม|รวมทั้งหมด|∑|total|sum)$/i.test(name))continue;
+      const prev=oldByName.get(name)||{};
+      const origRaw=_excelNumOrBlank(_excelValStr(sh,r,2));
+      const unit=_excelValStr(sh,r,4)||prev.unit||"กรัม";
+      const grpRaw=_excelValStr(sh,r,5);
+      const grp=/ผักสด|herb/i.test(grpRaw)?"herb":(prev.grp==="herb"&&!grpRaw?"herb":"base");
+      const note=_excelValStr(sh,r,6);
+      const next={...prev,name,orig:origRaw===""?"":Number(origRaw),unit,note};
+      if(grp==="herb")next.grp="herb";else delete next.grp;
+      newRows.push(next);
+    }
+    _excelSyncing=true;
+    try{
+      rows=newRows;
+      try{localStorage.setItem("ss_recipe_draft_v1",JSON.stringify({rows,ratio:typeof ratio==="number"?ratio:1,at:Date.now()}));}catch(e){}
+      if(typeof render==="function")render();
+      excelStatus("ซิงค์ "+newRows.length+" รายการกลับหน้าปรับสูตรแล้ว");
+      if(!silent)toast("ซิงค์ "+newRows.length+" รายการกลับหน้าปรับสูตรแล้ว ✓");
+    }finally{_excelSyncing=false;}
+    return;
+  }
   if(sh.linkedTo==="beef"){
     const newBeef=[];
     for(let r=1;r<dim.rows;r++){
