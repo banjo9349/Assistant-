@@ -1985,6 +1985,7 @@ window.addEventListener("unhandledrejection", function (event) {
           <button type="button" class="b ghost" onclick="resetBeefToTemplate()">↺ โหลดต้นฉบับราชเทวีใหม่</button>
         </div>
       </details>
+      <div class="xct-bar" data-xct-sheet="beef"></div>
       <div class="beef-table-wrap">
         <table class="beef-table" id="beef-table">
           <thead>
@@ -2547,6 +2548,7 @@ function render() {
   cfgUi(); showRatio(); try { updateProductionSummary(); } catch (e) {}
   try { applyAllColors(); } catch (e) {}
   try { applySheetCellStyles("recipe"); } catch (e) {}
+  try { xtlApply("recipe"); } catch (e) {}
 }
 function cfgUi() {
   document.getElementById("recipe-mode").value = rcfg.mode;
@@ -2720,7 +2722,7 @@ function saveRecipe() {
   if (!name) return alert("กรุณาตั้งชื่อสูตรก่อนบันทึก");
   if (!rows.length) return alert("กรุณาเพิ่มวัตถุดิบอย่างน้อย 1 ช่อง");
   const s = getSaved();
-  s[name] = { rows: rows.map(r => ({ name: r.name, orig: r.orig, issueOrig: r.issueOrig == null || r.issueOrig === "" ? "" : num(r.issueOrig), grp: r.grp || "base", cat: r.cat || undefined })), ratio: ratio, cfg: { ...rcfg }, folder: document.getElementById("recipe-folder").value, at: Date.now() };
+  s[name] = { rows: rows.map(r => ({ name: r.name, orig: r.orig, issueOrig: r.issueOrig == null || r.issueOrig === "" ? "" : num(r.issueOrig), grp: r.grp || "base", cat: r.cat || undefined, x: r.x || undefined })), ratio: ratio, cfg: { ...rcfg }, folder: document.getElementById("recipe-folder").value, at: Date.now() };
   try { localStorage.setItem(KEY, JSON.stringify(s)); } catch (e) { return alert("บันทึกไม่สำเร็จ"); }
   updateList(name);
   dirty = false; syncPush(name);
@@ -2747,7 +2749,7 @@ function loadRecipe() { try { setSubSheet('recipe', 'items'); } catch (e) {}
   if (!n || !s[n]) return;
   const d = s[n];
   const list = Array.isArray(d) ? d : d.rows;   // รองรับข้อมูลรูปแบบเก่า
-  rows = list.map(r => ({ name: r.name, orig: r.orig, issueOrig: r.issueOrig == null ? "" : r.issueOrig, grp: r.grp === "herb" ? "herb" : "base", cat: r.cat }));
+  rows = list.map(r => ({ name: r.name, orig: r.orig, issueOrig: r.issueOrig == null ? "" : r.issueOrig, grp: r.grp === "herb" ? "herb" : "base", cat: r.cat, x: r.x }));
   document.getElementById("recipe-folder").value = (!Array.isArray(d) && d.folder) || "";
   rcfg = Object.assign({ mode: "C", x: "", y: "", sb: "", st: "" }, (!Array.isArray(d) && d.cfg) || {});
   ratio = (!Array.isArray(d) && d.ratio > 0) ? d.ratio : 1;
@@ -2765,76 +2767,10 @@ function gramsPerStockUnit(unit,item){
   const custom=Number(item?.gramsPerUnit);
   return Number.isFinite(custom)&&custom>0?custom:null;
 }
-function recipeProductionPlan(){
-  const plan=[],missing=[],unsupported=[];
-  rows.forEach((r,ri)=>{
-    const name=String(r.name||'').trim();if(!name)return;
-    const raw=(r.issueOrig!==''&&r.issueOrig!=null)?num(r.issueOrig):num(r.orig);
-    const grams=raw*rowRatio(r);if(!(grams>0))return;
-    const key=name.replace(/\s+/g,' ').toLocaleLowerCase();
-    const ix=stock.findIndex(it=>String(it.name||'').trim().replace(/\s+/g,' ').toLocaleLowerCase()===key);
-    if(ix<0){missing.push(name);return;}
-    const factor=gramsPerStockUnit(stock[ix].unit,stock[ix]);
-    if(factor==null){unsupported.push(name+' ('+(stock[ix].unit||'ไม่ระบุหน่วย')+')');return;}
-    const q=grams/factor;
-    const found=plan.find(x=>x.stockIndex===ix);
-    if(found){found.qty+=q;found.grams+=grams;found.recipeRows.push(ri);}else plan.push({stockIndex:ix,item:stock[ix].name,qty:q,grams,unit:stock[ix].unit||'g',recipeRows:[ri]});
-  });
-  return {plan,missing:[...new Set(missing)],unsupported:[...new Set(unsupported)]};
-}
-function updateProductionSummary(){
-  const el=$('production-summary');if(!el)return;
-  const {plan,missing,unsupported}=recipeProductionPlan();
-  const total=rows.reduce((t,r)=>t+Math.max(0,num(r.orig)*rowRatio(r)),0);
-  const hasAny=plan.length>0||missing.length>0||unsupported.length>0||total>0;
-  let msg='ผลผลิตตามสูตร '+fmt(total)+' g · ตัดสต็อก '+plan.length+' รายการ';
-  if(missing.length)msg+=' · ข้าม (ไม่มีในสต็อก) '+missing.length+' รายการ';
-  if(unsupported.length)msg+=' · ข้าม (หน่วยไม่รองรับ) '+unsupported.length+' รายการ';
-  if(!plan.length&&(missing.length||unsupported.length))msg+=' (บันทึกประวัติผลิตอย่างเดียวได้)';
-  el.textContent=msg;
-  const btn=$('production-save-btn');if(btn)btn.disabled=PROD_LOCK.busy||!hasAny;
-}
-function confirmProduction(){
-  if(PROD_LOCK.busy)return;
-  const recipe=String($('recipe-name')?.value||'').trim();if(!recipe)return alert('กรุณาระบุชื่อสูตรก่อนบันทึกการผลิต');
-  const {plan,missing,unsupported}=recipeProductionPlan();
-  const totalGrams=rows.reduce((t,r)=>t+Math.max(0,num(r.orig)*rowRatio(r)),0);
-  if(!plan.length&&!missing.length&&!unsupported.length&&!(totalGrams>0))return alert('ยังไม่มีรายการวัตถุดิบหรือน้ำหนักในสูตรให้บันทึก');
-  if(missing.length||unsupported.length){
-    let msg='ต้องการบันทึกการผลิตต่อโดยข้ามรายการที่ตัดสต็อกไม่ได้หรือไม่?\n';
-    msg+='\n• จะตัดสต็อกจริง: '+plan.length+' รายการ';
-    if(missing.length)msg+='\n• ข้าม (ไม่มีในสต็อก): '+missing.join(', ');
-    if(unsupported.length)msg+='\n• ข้าม (หน่วยไม่รองรับ): '+unsupported.join(', ');
-    msg+='\n\nประวัติการผลิตจะถูกบันทึกครบตามปกติ';
-    if(!confirm(msg))return;
-  }
-  const deficits=plan.filter(x=>sNum(stock[x.stockIndex].qty)-x.qty<0);
-  if(deficits.length&&!confirm('วัตถุดิบบางรายการจะติดลบหลังตัดสต็อก:\n'+deficits.map(x=>x.item+': เหลือ '+fmt(sNum(stock[x.stockIndex].qty)-x.qty)+' '+x.unit).join('\n')+'\n\nยืนยันว่าผลิตเสร็จแล้วและต้องการบันทึกต่อหรือไม่?'))return;
-  const now=Date.now();
-  const fingerprint=JSON.stringify({recipe,ratio:Number(ratio.toFixed(6)),items:plan.map(x=>[x.item.toLocaleLowerCase(),Number(x.qty.toFixed(4)),x.unit]).sort((a,b)=>a[0].localeCompare(b[0]))});
-  const last=productionHistory[0];
-  if(last&&now-(Number(last.at)||0)<120000&&last.fingerprint===fingerprint&&!confirm('พบรายการผลิตสูตรและปริมาณเดียวกันที่เพิ่งบันทึกเมื่อ '+new Date(last.at).toLocaleTimeString('th-TH')+'\n\nหากเป็นการผลิตคนละรอบ ให้ยืนยันเพื่อตัดสต็อกอีกครั้ง'))return;
-  const id='prod_'+now.toString(36)+'_'+Math.random().toString(36).slice(2,9);
-  if(productionHistory.some(x=>x.id===id))return alert('รหัสรายการผลิตซ้ำ กรุณากดอีกครั้ง');
-  const record={id,recipe,ratio,fingerprint,at:now,totalGrams,items:[],skippedMissing:missing,skippedUnsupported:unsupported};
-  for(const x of plan){const it=stock[x.stockIndex],before=sNum(it.qty),after=before-x.qty;record.items.push({itemId:it.id||null,item:it.name,qty:x.qty,grams:x.grams,unit:x.unit,before,after});}
-  PROD_LOCK.busy=true;const btn=$('production-save-btn');if(btn)btn.disabled=true;
-  try{
-    // Keep production record, stock balances and ledger in one persisted stock snapshot.
-    plan.forEach((x,j)=>{const it=stock[x.stockIndex],before=sNum(it.qty),after=before-x.qty;it.qty=Number(after.toFixed(4));stockMoves.unshift({id:'mv_'+id+'_'+j,itemId:it.id||null,item:it.name,type:'production',qty:Number(x.qty.toFixed(4)),delta:Number((-x.qty).toFixed(4)),before,after,unit:x.unit,note:'ผลิตสูตร '+recipe,user:'',at:now,productionId:id});});
-    productionHistory.unshift(record);productionHistory=productionHistory.slice(0,500);stockMoves=stockMoves.slice(0,1500);
-    stockAt=now;localStorage.setItem(STKEY,JSON.stringify({items:stock,cats,moves:stockMoves,productions:productionHistory,at:stockAt}));
-    if(es2)pushStock();renderStock();renderStockLedger();renderProductionHistory();
-    const skipCount=missing.length+unsupported.length;
-    addAppHistory({title:'ผลิตเสร็จ: '+recipe,detail:(plan.length?'ตัดสต็อก '+plan.length+' รายการ':'ไม่ตัดสต็อก')+(skipCount?' · ข้าม '+skipCount+' รายการ':'')+' · '+fmt(record.totalGrams)+' g'});
-    toast(skipCount?'บันทึกการผลิตแล้ว (ข้าม '+skipCount+' รายการที่ตัดสต็อกไม่ได้)':'บันทึกการผลิตและตัดสต็อกแล้ว');
-  }catch(e){alert('บันทึกการผลิตไม่สำเร็จ: '+e.message+'\nกรุณาตรวจสอบพื้นที่จัดเก็บก่อนลองใหม่');}
-  finally{PROD_LOCK.busy=false;updateProductionSummary();}
-}
-function renderProductionHistory(){
-  const box=$('production-history-list');if(!box)return;
-  box.innerHTML=productionHistory.length?`<div class="xl-table-wrap"><table class="xl-table"><thead><tr><th class="col-rn">#</th><th>วันเวลา</th><th>สูตร</th><th class="col-num">ตัวคูณ</th><th class="col-num">ผลผลิต (g)</th><th>รายการที่ตัดสต็อก</th></tr></thead><tbody>${productionHistory.slice(0,100).map((p,idx)=>`<tr><td class="col-rn">${idx+1}</td><td style="white-space:nowrap">${new Date(p.at).toLocaleString('th-TH',{dateStyle:'short',timeStyle:'short'})}</td><td><b>${esc(p.recipe||'สูตรไม่ระบุ')}</b></td><td class="col-num">×${fmt(Number(p.ratio)||1)}</td><td class="col-num">${fmt(Number(p.totalGrams)||0)}</td><td style="font-size:11.5px">${((p.items||[]).map(x=>esc(x.item)+': <span class="minus">−'+fmt(Number(x.qty)||0)+'</span> '+esc(x.unit||'')+' ('+fmt(Number(x.before)||0)+'→'+fmt(Number(x.after)||0)+')').concat((p.skippedMissing||[]).length?['<span style="color:var(--muted)">ข้าม (ไม่มีในสต็อก): '+p.skippedMissing.map(esc).join(', ')+'</span>']:[]).concat((p.skippedUnsupported||[]).length?['<span style="color:var(--muted)">ข้าม (หน่วยไม่รองรับ): '+p.skippedUnsupported.map(esc).join(', ')+'</span>']:[])).join('<br>')||'—'}</td></tr>`).join('')}</tbody></table></div>`:'<div class="empty">ยังไม่มีประวัติการผลิต</div>';
-}
+function recipeProductionPlan(){return window.NLX?NLX.recipeProductionPlan():{plan:[],beef:[],missing:[],unsupported:[],review:[]};}
+function updateProductionSummary(){if(window.NLX)NLX.updateProductionSummary();}
+function confirmProduction(){if(window.NLX)NLX.confirmProduction();}
+function renderProductionHistory(){if(window.NLX)NLX.renderProductionHistory();}
 
 function deleteRecipe() {
   const n = document.getElementById("saved").value;
@@ -2957,20 +2893,7 @@ function receiptSim(a,b){
  let inter=0;sa.forEach(x=>{if(sb.has(x))inter++;});
  return (2*inter)/(sa.size+sb.size);
 }
-function receiptMatchInfo(name){
- const n=receiptNormName(name);
- if(!n)return {index:'new',score:0,level:'new'};
- let bestIdx=-1,bestScore=0;
- stock.forEach((it,i)=>{
-  if(!it?.name)return;
-  const sn=receiptNormName(it.name);
-  const sc=receiptSim(n,sn);
-  if(sc>bestScore){bestScore=sc;bestIdx=i;}
- });
- if(bestIdx>=0&&bestScore>=0.98)return {index:String(bestIdx),score:bestScore,level:'exact'};
- if(bestIdx>=0&&bestScore>=0.62)return {index:String(bestIdx),score:bestScore,level:'fuzzy'};
- return {index:'new',score:0,level:'new'};
-}
+function receiptMatchInfo(name){return window.NLX?NLX.receiptMatchInfo(name):{index:"new",score:0,level:"new"};}
 function receiptFindStock(name){return receiptMatchInfo(name).index;}
 function receiptFixOcrTypos(t){
  return String(t||'')
@@ -3445,7 +3368,7 @@ function renderStock() {
   box.innerHTML = visible.length ? visible.map(({it,i}, rowIdx) => { const ic = itemColor(it); const low = isLow(it); const custom=Number(it.gramsPerUnit)>0?it.gramsPerUnit:""; const isMetric=['g','gram','grams','กรัม','kg','กก.','กิโลกรัม','กิโล'].includes(String(it.unit||'').trim().toLocaleLowerCase()); return `<div class="stock-row-wrap"><div class="srow${low ? " low" : ""}" id="sr${i}" data-kind="stock" data-idx="${i}" onclick="rowTap(event,${i})">
     <div class="xl-rn">${rowIdx + 1}</div>
     <input data-color="stockName"${ic ? ` data-ic="${esc(ic)}"` : ""} value="${esc(it.name || "")}" placeholder="ชื่อวัตถุดิบ" oninput="stEdit(${i},'name',this.value)">
-    <button class="stock-balance" type="button" onclick="event.stopPropagation();quickStockCount(${i})" title="แตะเพื่อบันทึกยอดตรวจนับจริง">${it.qty === "" || it.qty == null ? "0" : fmt(sNum(it.qty))}</button>
+    <input class="stock-balance" type="number" inputmode="decimal" step="any" value="${it.qty === "" || it.qty == null ? 0 : sNum(it.qty)}" aria-label="ยอดคงเหลือ ${esc(it.name || "")}" title="แก้ยอดคงเหลือได้ตรงช่อง (บันทึกประวัติปรับยอดให้อัตโนมัติ)" onfocus="this.select()" onclick="event.stopPropagation()" onchange="stQtyDirect(${i},this)">
     <input data-color="stockPar" class="p" type="number" inputmode="decimal" step="any" value="${it.par === "" || it.par == null ? "" : it.par}" placeholder="0" oninput="stEdit(${i},'par',this.value)">
     <input data-color="stockUnit" list="units" value="${esc(it.unit || "")}" placeholder="หน่วย" oninput="stEdit(${i},'unit',this.value)">
     <div class="xl-status-cell ${low ? "low" : "ok"}">${low ? "ต้องเติม" : "ปกติ"}</div>
@@ -3456,6 +3379,7 @@ function renderStock() {
     : '<div class="empty">ไม่พบรายการในตัวกรองนี้</div>';
   renderOrder(); renderQuickStock(); renderMoveOptions(); applyAllColors(); renderPaintBars(); updateProductionSummary();
   try { applySheetCellStyles("stock"); } catch (e) {}
+  try { xtlApply("stock"); } catch (e) {}
 }
 
 function saveStockGramFactor(i,value){
@@ -3502,7 +3426,7 @@ function submitStockMove(){
 function quickStockCount(i){const it=stock[i];if(!it)return;const v=prompt(`ตรวจนับยอดจริง: ${it.name}\nยอดในระบบ ${fmt(sNum(it.qty))} ${it.unit||'g'}\nกรอกยอดที่นับได้จริง` ,String(sNum(it.qty)));if(v===null||v.trim()===''||!Number.isFinite(Number(v))||Number(v)<0)return;addStockMove(i,'count',Number(v),'ตรวจนับยอดจริง','');}
 function renderStockLedger(){
   renderMoveOptions();const box=$("stock-ledger-list");if(!box)return;
-  const list=stockMoves.slice(0,80);const labels={receive:'รับเข้า',issue:'เบิกออก',count:'ตรวจนับ',adjust:'ปรับยอด',production:'ตัดสต็อกผลิต'};
+  const list=stockMoves.slice(0,80);const labels={receive:'รับเข้า',issue:'เบิกออก',count:'ตรวจนับ',adjust:'ปรับยอด',production:'ตัดสต็อกผลิต',production_revert:'คืนสต็อก (ยกเลิกผลิต)'};
   box.innerHTML=list.length?`<div class="xl-table-wrap"><table class="xl-table"><thead><tr><th class="col-rn">#</th><th>วันเวลา</th><th>วัตถุดิบ</th><th class="col-center">ประเภท</th><th class="col-num">ส่วนต่าง</th><th class="col-num">ก่อน</th><th class="col-num">หลัง</th><th class="col-center">หน่วย</th><th>ผู้บันทึก / หมายเหตุ</th></tr></thead><tbody>${list.map((m,idx)=>{const d=Number(m.delta)||0;return `<tr><td class="col-rn">${idx+1}</td><td style="white-space:nowrap">${new Date(m.at).toLocaleString('th-TH',{dateStyle:'short',timeStyle:'short'})}</td><td><b>${esc(m.item||'วัตถุดิบ')}</b></td><td class="col-center"><span class="xl-pill ${d>=0?'ok':'low'}">${labels[m.type]||'เคลื่อนไหว'}</span></td><td class="col-num ${d>=0?'plus':'minus'}">${d>0?'+':''}${fmt(d)}</td><td class="col-num">${fmt(Number(m.before)||0)}</td><td class="col-num"><b>${fmt(Number(m.after)||0)}</b></td><td class="col-center">${esc(m.unit||'')}</td><td style="font-size:11.5px">${[m.user,m.note].filter(Boolean).map(esc).join(' · ')||'—'}</td></tr>`}).join('')}</tbody></table></div>`:'<div class="ledger-empty">ยังไม่มีประวัติรับเข้า เบิกออก หรือตรวจนับ</div>';
 }
 function exportStockLedger(){
@@ -3510,6 +3434,13 @@ function exportStockLedger(){
   const csv='\ufeff'+rows.map(r=>r.map(v=>'"'+String(v??'').replace(/"/g,'""')+'"').join(',')).join('\n');const blob=new Blob([csv],{type:'text/csv;charset=utf-8'});const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download='stock-ledger-'+new Date().toISOString().slice(0,10)+'.csv';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000);
 }
 
+function stQtyDirect(i, el) {
+  const it = stock[i]; if (!it) return;
+  const raw = String(el.value).trim(), v = raw === "" ? 0 : Number(raw);
+  if (!Number.isFinite(v) || v < 0) { toast("ยอดต้องเป็นตัวเลขไม่ติดลบ"); el.value = sNum(it.qty); return; }
+  if (Math.abs(v - sNum(it.qty)) < 1e-9) return;
+  addStockMove(i, "count", v, "แก้ยอดตรงช่อง", "");
+}
 function stEdit(i, k, v) {
   if(k === 'qty') return;
   if(k === 'unit' && stock[i].unit !== v) stock[i].gramsPerUnit = null;
@@ -3570,8 +3501,8 @@ function renderQuickStock() {
     <div class="xl-rn">${rowIdx + 1}</div>
     <button class="grip" title="ลากเพื่อเรียงลำดับ" aria-label="ลากเพื่อเรียงลำดับ" onpointerdown="gripDown(event,'quick',${i})" oncontextmenu="return false">☰</button>
     <div class="qn${ic ? " colored" : ""}"${ic ? ` style="background:${esc(ic)};color:${inkOn(ic)}"` : ""}><span>${esc(it.name)}</span>${low ? '<span class="xl-pill low" style="font-size:10px">ต่ำ</span>' : ''}</div>
-    <div class="xl-qcell${low ? " low" : ""}">${fmt(sNum(it.qty))}</div>
-    <div class="xl-qcell">${fmt(sNum(it.par))}</div>
+    <input class="xl-qcell qin${low ? " low" : ""}" type="number" inputmode="decimal" step="any" value="${sNum(it.qty)}" aria-label="ยอดคงเหลือ ${esc(it.name)}" onfocus="this.select()" onclick="event.stopPropagation()" onchange="stQtyDirect(${i},this)">
+    <input class="xl-qcell qin" type="number" inputmode="decimal" step="any" value="${it.par === "" || it.par == null ? "" : it.par}" placeholder="0" aria-label="ขั้นต่ำ ${esc(it.name)}" onfocus="this.select()" onclick="event.stopPropagation()" onchange="stEdit(${i},'par',this.value);renderQuickStock()">
     <input data-color="quickQty" type="number" inputmode="decimal" step="any" min="0" value="${it.orderQty == null ? "" : esc(it.orderQty)}" placeholder="0" aria-label="จำนวนที่ต้องการสั่งเพิ่ม ${esc(it.name)}" oninput="quickQtyEdit(${i},this.value)">
     <div class="xl-qcell unit">${esc(it.unit || "")}</div>
     <button class="check-btn" onclick="toggleChecked(${i})">${it.checked ? "✓ เช็กแล้ว" : "เช็กแล้ว"}</button>
@@ -3579,6 +3510,7 @@ function renderQuickStock() {
   document.querySelectorAll("[data-qf]").forEach(b => b.classList.toggle("on", b.dataset.qf === quickFilter));
   applyAllColors();
   try { applySheetCellStyles("quick"); } catch (e) {}
+  try { xtlApply("quick"); } catch (e) {}
 }
 function quickQtyEdit(i,v) { stock[i].orderQty = v === "" ? "" : Math.max(0, Number(v) || 0); saveStock(true); const r=$("qr"+i); if(r) r.classList.toggle("ordered",sNum(stock[i].orderQty)>0); }
 function toggleChecked(i) { stock[i].checked = !stock[i].checked; saveStock(true); renderQuickStock(); }
@@ -3879,8 +3811,8 @@ ywIds.forEach(k=>{const el=$("yw-"+k);if(el)el.addEventListener("input",ywCalcUi
 $("yw-date").value=new Date().toISOString().slice(0,10);
 
 /* ===== สำรอง/กู้คืนข้อมูล ===== */
-function exportBackup(){const data={version:3,exportedAt:new Date().toISOString(),recipes:getSaved(),stock:stock,stockMoves:stockMoves,productions:productionHistory,cats:cats,colors:fieldColors,highlight:rowHl,yieldWaste:ywRecords(),buttonLabels:buttonLabels,excelTemplate:excelBook};const blob=new Blob([JSON.stringify(data,null,2)],{type:"application/json"});const url=URL.createObjectURL(blob);const a=document.createElement("a");a.href=url;a.download="kitchen-recipe-stock-backup-"+new Date().toISOString().slice(0,10)+".json";a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);toast("สร้างไฟล์สำรองแล้ว");}
-function importBackup(input){const f=input.files&&input.files[0];input.value="";if(!f)return;const reader=new FileReader();reader.onload=()=>{try{const d=JSON.parse(reader.result);if(!d||typeof d!=="object"||(!d.recipes&&!Array.isArray(d.stock)))throw new Error("รูปแบบไฟล์ไม่ถูกต้อง");if(!confirm("นำเข้าข้อมูลสำรองหรือไม่? รายการที่ไม่มีในไฟล์สำรองจะยังอยู่ ส่วนรายการชื่อซ้ำจะถูกแทนที่ด้วยข้อมูลในไฟล์"))return;if(d.recipes&&typeof d.recipes==="object"){const cur=normLocal(getSaved());Object.keys(d.recipes).forEach(n=>{const v=d.recipes[n];cur[n]=Array.isArray(v)?{rows:v,ratio:1,at:Date.now()}:Object.assign({},v,{at:Date.now()});});localStorage.setItem(KEY,JSON.stringify(cur));Object.keys(d.recipes).forEach(syncPush);}if(Array.isArray(d.stock)){d.stock.forEach(x=>{const it=Object.assign({orderQty:"",checked:false},x),nm=(it.name||"").trim(),ex=nm&&stock.find(y=>(y.name||"").trim()===nm);if(ex)Object.assign(ex,it);else stock.push(it);});saveStock(true);}if(Array.isArray(d.stockMoves)){const ids=new Set(stockMoves.map(x=>x.id));d.stockMoves.forEach(x=>{if(x&&x.id&&!ids.has(x.id)){stockMoves.push(x);ids.add(x.id);}});saveStock(true);}if(Array.isArray(d.cats)){d.cats.forEach(c=>{if(!c||!/^[A-Za-z0-9_-]+$/.test(c.id||"")||!okHex(c.color))return;const e=cats.find(x=>x.id===c.id);if(e){e.name=String(c.name||"");e.color=c.color;}else cats.push({id:c.id,name:String(c.name||""),color:c.color});});saveStock(true);}if(Array.isArray(d.productions)){const ids=new Set(productionHistory.map(x=>x.id));d.productions.forEach(x=>{if(x&&x.id&&!ids.has(x.id)){productionHistory.push(x);ids.add(x.id);}});saveStock(true);}if(d.colors&&typeof d.colors==="object"){fieldColors=Object.assign({},COLOR_DEFAULTS,d.colors);localStorage.setItem(COLOR_KEY,JSON.stringify(fieldColors));}if(d.buttonLabels&&typeof d.buttonLabels==="object"){buttonLabels=Object.assign({},d.buttonLabels);localStorage.setItem(BUTTON_LABEL_KEY,JSON.stringify(buttonLabels));prepareButtonLabels();}if(d.highlight&&typeof d.highlight==="object"){rowHl=Object.assign({},HL_DEFAULT,d.highlight);try{localStorage.setItem(HL_KEY,JSON.stringify(rowHl));}catch(e){}applyRowHl();loadRowHlUi();}if(d.excelTemplate&&Array.isArray(d.excelTemplate.sheets)){excelBook=d.excelTemplate;excelSheetIndex=0;excelSelected="A1";try{localStorage.setItem(EXCEL_TEMPLATE_KEY,JSON.stringify(excelBook));}catch(e){}}if(Array.isArray(d.yieldWaste)){const cur=ywRecords(),byId=new Map(cur.map(x=>[x.id,x]));d.yieldWaste.forEach(x=>{if(x&&x.id)byId.set(x.id,x);});try{localStorage.setItem(YW_KEY,JSON.stringify(Array.from(byId.values())));}catch(e){}}updateList();renderStock();renderStockLedger();applyAllColors();ywRender();if(excelBook)renderExcelWorkbook();toast("นำเข้าข้อมูลสำรองแล้ว");}catch(e){alert("นำเข้าไม่สำเร็จ: "+e.message);}};reader.readAsText(f);}
+function exportBackup(){const data={version:3,exportedAt:new Date().toISOString(),recipes:getSaved(),stock:stock,stockMoves:stockMoves,productions:productionHistory,cats:cats,colors:fieldColors,highlight:rowHl,yieldWaste:ywRecords(),buttonLabels:buttonLabels,excelTemplate:excelBook,beefStock:window.beefStock||[],beefLog:window.beefLog||[],tableLayouts:(window.xtlExport?xtlExport():{}),cellStyles:xctStyles,cellNotes:xctNotes};const blob=new Blob([JSON.stringify(data,null,2)],{type:"application/json"});const url=URL.createObjectURL(blob);const a=document.createElement("a");a.href=url;a.download="kitchen-recipe-stock-backup-"+new Date().toISOString().slice(0,10)+".json";a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);toast("สร้างไฟล์สำรองแล้ว");}
+function importBackup(input){const f=input.files&&input.files[0];input.value="";if(!f)return;const reader=new FileReader();reader.onload=()=>{try{const d=JSON.parse(reader.result);if(!d||typeof d!=="object"||(!d.recipes&&!Array.isArray(d.stock)))throw new Error("รูปแบบไฟล์ไม่ถูกต้อง");if(!confirm("นำเข้าข้อมูลสำรองหรือไม่? รายการที่ไม่มีในไฟล์สำรองจะยังอยู่ ส่วนรายการชื่อซ้ำจะถูกแทนที่ด้วยข้อมูลในไฟล์"))return;if(d.recipes&&typeof d.recipes==="object"){const cur=normLocal(getSaved());Object.keys(d.recipes).forEach(n=>{const v=d.recipes[n];cur[n]=Array.isArray(v)?{rows:v,ratio:1,at:Date.now()}:Object.assign({},v,{at:Date.now()});});localStorage.setItem(KEY,JSON.stringify(cur));Object.keys(d.recipes).forEach(syncPush);}if(Array.isArray(d.stock)){d.stock.forEach(x=>{const it=Object.assign({orderQty:"",checked:false},x),nm=(it.name||"").trim(),ex=nm&&stock.find(y=>(y.name||"").trim()===nm);if(ex)Object.assign(ex,it);else stock.push(it);});saveStock(true);}if(Array.isArray(d.stockMoves)){const ids=new Set(stockMoves.map(x=>x.id));d.stockMoves.forEach(x=>{if(x&&x.id&&!ids.has(x.id)){stockMoves.push(x);ids.add(x.id);}});saveStock(true);}if(Array.isArray(d.cats)){d.cats.forEach(c=>{if(!c||!/^[A-Za-z0-9_-]+$/.test(c.id||"")||!okHex(c.color))return;const e=cats.find(x=>x.id===c.id);if(e){e.name=String(c.name||"");e.color=c.color;}else cats.push({id:c.id,name:String(c.name||""),color:c.color});});saveStock(true);}if(Array.isArray(d.productions)){const ids=new Set(productionHistory.map(x=>x.id));d.productions.forEach(x=>{if(x&&x.id&&!ids.has(x.id)){productionHistory.push(x);ids.add(x.id);}});saveStock(true);}if(d.colors&&typeof d.colors==="object"){fieldColors=Object.assign({},COLOR_DEFAULTS,d.colors);localStorage.setItem(COLOR_KEY,JSON.stringify(fieldColors));}if(d.buttonLabels&&typeof d.buttonLabels==="object"){buttonLabels=Object.assign({},d.buttonLabels);localStorage.setItem(BUTTON_LABEL_KEY,JSON.stringify(buttonLabels));prepareButtonLabels();}if(d.highlight&&typeof d.highlight==="object"){rowHl=Object.assign({},HL_DEFAULT,d.highlight);try{localStorage.setItem(HL_KEY,JSON.stringify(rowHl));}catch(e){}applyRowHl();loadRowHlUi();}if(d.excelTemplate&&Array.isArray(d.excelTemplate.sheets)){excelBook=d.excelTemplate;excelSheetIndex=0;excelSelected="A1";try{localStorage.setItem(EXCEL_TEMPLATE_KEY,JSON.stringify(excelBook));}catch(e){}}if(Array.isArray(d.yieldWaste)){const cur=ywRecords(),byId=new Map(cur.map(x=>[x.id,x]));d.yieldWaste.forEach(x=>{if(x&&x.id)byId.set(x.id,x);});try{localStorage.setItem(YW_KEY,JSON.stringify(Array.from(byId.values())));}catch(e){}}if(Array.isArray(d.beefStock)&&d.beefStock.length){window.beefStock=d.beefStock;if(Array.isArray(d.beefLog))window.beefLog=d.beefLog;try{saveBeefStock();}catch(e){}try{renderBeefStock();}catch(e){}}if(d.tableLayouts&&window.xtlImport)xtlImport(d.tableLayouts);if(d.cellStyles&&typeof d.cellStyles==="object"){Object.assign(xctStyles,d.cellStyles);if(d.cellNotes)Object.assign(xctNotes,d.cellNotes);xctSave();}updateList();renderStock();renderStockLedger();applyAllColors();ywRender();if(excelBook)renderExcelWorkbook();toast("นำเข้าข้อมูลสำรองแล้ว");}catch(e){alert("นำเข้าไม่สำเร็จ: "+e.message);}};reader.readAsText(f);}
 
 renderStock(); renderStockLedger(); renderProductionHistory(); applyAllColors(); updateProductionSummary();
 
@@ -3908,6 +3840,10 @@ function undoLastDelete() {
   } else if (d.kind === "stock") {
     stock.splice(Math.min(d.index, stock.length), 0, d.item);
     saveStock(true); renderStock(); toast("กู้คืนรายการสต็อกแล้ว");
+  } else if (d.kind === "beef") {
+    const arr = window.beefStock || (window.beefStock = []);
+    arr.splice(Math.min(d.index, arr.length), 0, d.item);
+    saveBeefStock(); renderBeefStock(); toast("กู้คืนรายการเนื้อแล้ว");
   }
 }
 function setSync(t) { $("syncchip").textContent = t; $("syncst").textContent = t.replace(/^\S+\s/, ""); }
@@ -4419,7 +4355,7 @@ function loadRecipeIntoExcel(reuseExisting){
   if(!excelBook)excelBook={version:1,sourceName:"Ss_Recipe.xlsx",sheets:[],activeSheet:0};
   const cells={};
   const curRatio=(typeof ratio==="number"&&ratio>0)?ratio:1;
-  const rName=(($("rname")?.value)||"").trim();
+  const rName=(($("recipe-name")?.value)||"").trim();
   const headers=["ลำดับ","วัตถุดิบ","สูตรเดิม (g)","สูตรปรับ (g)","หน่วย","กลุ่ม","หมายเหตุ"];
   headers.forEach((h,c)=>{cells[excelEncode(0,c)]={v:h,f:"",t:"s",s:_excelHeaderStyle(c,[2,3])};});
   const list=(Array.isArray(rows)?rows:[]);
@@ -4470,7 +4406,63 @@ function loadRecipeIntoExcel(reuseExisting){
   renderExcelWorkbook();
   excelStatus("ดึง "+list.length+" รายการจากหน้าปรับสูตรเข้า Excel Editor แล้ว · แก้ไขแล้วซิงค์กลับอัตโนมัติ (×"+curRatio+")");
 }
+function _excelPutSheet(sheetObj,matchFn){
+  if(!excelBook)excelBook={version:1,sourceName:"Ss_Stock.xlsx",sheets:[],activeSheet:0};
+  _excelSuspendSync=true;
+  const idx=excelBook.sheets.findIndex(matchFn);
+  if(idx>=0){excelPushUndo();excelBook.sheets[idx]=sheetObj;excelSheetIndex=idx;}
+  else{excelBook.sheets.push(sheetObj);excelSheetIndex=excelBook.sheets.length-1;}
+  excelSelected="A1";excelSelStart={r:0,c:0};excelSelEnd={r:0,c:0};
+  excelSave();_excelSuspendSync=false;
+  renderExcelWorkbook();
+}
+const YW_XL_KEYS=["date","ingredient","operator","price","gross","trim","cooked","portion","min","storage","production","notes"];
+const YW_XL_NUM=new Set(["price","gross","trim","cooked","portion","min","storage","production"]);
+function _ywLabel(k){const e=$("yw-"+k),f=e&&e.closest(".yw-field"),lb=f&&f.querySelector("label");return lb?(lb.dataset.t0||lb.textContent).trim():k;}
+function loadYieldIntoExcel(){
+  const list=ywRecords(),keys=YW_XL_KEYS.filter(k=>list.some(v=>v[k]!==undefined)||$("yw-"+k));
+  const headers=["ลำดับ",...keys.map(_ywLabel),"รหัส (ห้ามแก้)"];
+  const cells={};
+  headers.forEach((h,c)=>{cells[excelEncode(0,c)]={v:h,f:"",t:"s",s:_excelHeaderStyle(c,keys.map((k,i)=>YW_XL_NUM.has(k)?i+1:-1).filter(x=>x>0))};});
+  list.forEach((v,i)=>{
+    const row=[i+1,...keys.map(k=>YW_XL_NUM.has(k)?(v[k]===""||v[k]==null?"":Number(v[k])):(v[k]==null?"":String(v[k]))),v.id||""];
+    row.forEach((x,c)=>{cells[excelEncode(i+1,c)]={v:x,f:"",t:typeof x==="number"&&Number.isFinite(x)?"n":"s"};});
+  });
+  const sheetObj={name:"Yield (เชื่อมแอป)",ref:"A1:"+excelEncode(Math.max(1,list.length),headers.length-1),cells,merges:[],cols:headers.map((h,i)=>({wch:i===0?6:i===headers.length-1?12:i===2?22:14})),rows:[],linkedTo:"yield",autoSync:true,ywKeys:keys};
+  _excelPutSheet(sheetObj,x=>x.linkedTo==="yield");
+  excelStatus("ดึง "+list.length+" รายการ Yield เข้าชีตเชื่อมแล้ว · แก้ไขแล้วซิงค์กลับอัตโนมัติ");
+}
+function syncYieldFromExcel(silent){
+  const sh=excelSheet();if(!sh||sh.linkedTo!=="yield")return;
+  const keys=sh.ywKeys||YW_XL_KEYS,dim=excelRange(sh),old=new Map(ywRecords().map(v=>[v.id,v]));
+  const out=[];
+  for(let r=1;r<dim.rows;r++){
+    const get=c=>_excelValStr(sh,r,c);
+    const ing=get(keys.indexOf("ingredient")+1);
+    if(!ing)continue;
+    const id=get(keys.length+1),prev=old.get(id)||{};
+    const rec={...prev,id:id||("yw_"+Date.now().toString(36)+"_"+r+Math.random().toString(36).slice(2,5))};
+    keys.forEach((k,i)=>{const raw=get(i+1);rec[k]=YW_XL_NUM.has(k)?(raw===""?"":Number(_excelNumOrBlank(raw))):raw;});
+    out.push(rec);
+  }
+  _excelSyncing=true;
+  try{
+    localStorage.setItem(YW_KEY,JSON.stringify(out));
+    if(typeof ywRender==="function")ywRender();
+    excelStatus("ซิงค์ "+out.length+" รายการกลับหน้า Yield แล้ว");
+    if(!silent)toast("ซิงค์ "+out.length+" รายการกลับหน้า Yield แล้ว ✓");
+  }finally{_excelSyncing=false;}
+}
+function loadSnapshotIntoExcel(title,headers,rowsArr){
+  const cells={};
+  headers.forEach((h,c)=>{cells[excelEncode(0,c)]={v:h,f:"",t:"s",s:_excelHeaderStyle(c,[])};});
+  rowsArr.forEach((row,i)=>row.forEach((v,c)=>{const n=typeof v==="number"&&Number.isFinite(v);cells[excelEncode(i+1,c)]={v:v==null?"":v,f:"",t:n?"n":"s"};}));
+  const name=("สำเนา: "+title).slice(0,28);
+  _excelPutSheet({name,ref:"A1:"+excelEncode(Math.max(1,rowsArr.length),Math.max(0,headers.length-1)),cells,merges:[],cols:headers.map(()=>({wch:16})),rows:[]},x=>x.name===name&&!x.linkedTo);
+  openExcelWorkspaceTab();
+}
 function openLinkedExcelEditor(kind){
+  if(kind==="yield"){loadYieldIntoExcel();openExcelWorkspaceTab();toast("เปิดตาราง Yield ใน Excel Editor แล้ว (ซิงค์อัตโนมัติ)");return;}
   if(kind==="quick")loadQuickOrderIntoExcel(true);
   else if(kind==="beef")loadBeefIntoExcel(true);
   else if(kind==="recipe")loadRecipeIntoExcel(true);
@@ -4482,11 +4474,11 @@ function renderExcelLinkBar(){
   const bar=$("xlr-link-bar"),sh=excelSheet();
   if(!bar)return;
   if(!sh?.linkedTo){bar.classList.remove("on");bar.innerHTML="";return;}
-  const isQuick=sh.linkedTo==="quick",isBeef=sh.linkedTo==="beef",isRecipe=sh.linkedTo==="recipe";
-  const label=isRecipe?"เชื่อมกับหน้าปรับสูตร (Recipe)":isBeef?"เชื่อมกับสต็อกเนื้อวัว (ฟรีซ/วอร์ม)":isQuick?"เชื่อมกับหน้าสั่งซื้อ (Order)":"เชื่อมกับหน้าสต็อก (Stock)";
-  const btnSync=isRecipe?"🔄 ซิงค์กลับปรับสูตร":isBeef?"🔄 ซิงค์กลับสต็อกเนื้อ":isQuick?"🔄 ซิงค์กลับสั่งซื้อ":"🔄 ซิงค์กลับสต็อก";
-  const goFn=isRecipe?"showTab('recipe');setSubSheet('recipe','items')":isBeef?"showTab('stock');setSubSheet('stock','beef');renderBeefStock()":isQuick?"showTab('quick')":"showTab('stock');setSubSheet('stock','balance')";
-  const goLabel=isRecipe?"↗ ไปหน้าปรับสูตร":isBeef?"↗ ไปสต็อกเนื้อ":isQuick?"↗ ไปหน้าสั่งซื้อ":"↗ ไปหน้าสต็อก";
+  const isQuick=sh.linkedTo==="quick",isBeef=sh.linkedTo==="beef",isRecipe=sh.linkedTo==="recipe",isYield=sh.linkedTo==="yield";
+  const label=isYield?"เชื่อมกับหน้า Yield & Waste":isRecipe?"เชื่อมกับหน้าปรับสูตร (Recipe)":isBeef?"เชื่อมกับสต็อกเนื้อวัว (ฟรีซ/วอร์ม)":isQuick?"เชื่อมกับหน้าสั่งซื้อ (Order)":"เชื่อมกับหน้าสต็อก (Stock)";
+  const btnSync=isYield?"🔄 ซิงค์กลับ Yield":isRecipe?"🔄 ซิงค์กลับปรับสูตร":isBeef?"🔄 ซิงค์กลับสต็อกเนื้อ":isQuick?"🔄 ซิงค์กลับสั่งซื้อ":"🔄 ซิงค์กลับสต็อก";
+  const goFn=isYield?"showTab('yield');setSubSheet('yield','history')":isRecipe?"showTab('recipe');setSubSheet('recipe','items')":isBeef?"showTab('stock');setSubSheet('stock','beef');renderBeefStock()":isQuick?"showTab('quick')":"showTab('stock');setSubSheet('stock','balance')";
+  const goLabel=isYield?"↗ ไปหน้า Yield":isRecipe?"↗ ไปหน้าปรับสูตร":isBeef?"↗ ไปสต็อกเนื้อ":isQuick?"↗ ไปหน้าสั่งซื้อ":"↗ ไปหน้าสต็อก";
   bar.classList.add("on");
   bar.innerHTML=`<span class="xlr-link-badge">🔗 ${label}</span>
     <label><input type="checkbox" ${sh.autoSync?"checked":""} onchange="toggleExcelAutoSync(this.checked)"> ซิงค์อัตโนมัติเมื่อแก้ไข</label>
@@ -4532,6 +4524,7 @@ function _excelNumOrBlank(str){
 function syncExcelToApp(silent){
   const sh=excelSheet();
   if(!sh?.linkedTo)return;
+  if(sh.linkedTo==="yield")return syncYieldFromExcel(silent);
   const dim=excelRange(sh);
   const oldByName=new Map();
   (stock||[]).forEach(it=>{const k=(it.name||"").trim();if(k&&!oldByName.has(k))oldByName.set(k,it);});
@@ -4565,19 +4558,22 @@ function syncExcelToApp(silent){
   }
   if(sh.linkedTo==="beef"){
     const newBeef=[];
+    const oldBeef=new Map();(window.beefStock||[]).forEach(b=>{const k=(b.name||"").trim();if(k&&!oldBeef.has(k))oldBeef.set(k,b);});
     for(let r=1;r<dim.rows;r++){
       const name=_excelValStr(sh,r,1);
       if(!name||/^(รวม|รวมทั้งหมด|∑|total|sum)$/i.test(name))continue;
+      const pb=oldBeef.get(name)||{};
       newBeef.push({
-        id:"bf_xl_"+r,
+        ...pb,
+        id:pb.id||("bf_xl_"+Date.now().toString(36)+"_"+r),
         name,
         opening:Number(_excelNumOrBlank(_excelValStr(sh,r,2)))||0,
         incoming:Number(_excelNumOrBlank(_excelValStr(sh,r,3)))||0,
         freezer:Number(_excelNumOrBlank(_excelValStr(sh,r,4)))||0,
         warm:Number(_excelNumOrBlank(_excelValStr(sh,r,5)))||0,
         unit:_excelValStr(sh,r,8)||"g",
-        par:0,
-        note:""
+        par:pb.par||0,
+        note:pb.note||""
       });
     }
     _excelSyncing=true;
@@ -4591,11 +4587,13 @@ function syncExcelToApp(silent){
     return;
   }
   const isQuick=sh.linkedTo==="quick";
+  const sheetNames=new Set();for(let r=1;r<dim.rows;r++){const n0=_excelValStr(sh,r,1);if(n0)sheetNames.add(n0);}
   for(let r=1;r<dim.rows;r++){
     const name=_excelValStr(sh,r,1);
     if(!name)continue;
     if(/^(รวม|รวมทั้งหมด|∑|total|sum)$/i.test(name))continue;
-    const prev=oldByName.get(name)||{};
+    const posPrev=(stock||[])[r-1];
+    const prev=oldByName.get(name)||((posPrev&&!sheetNames.has((posPrev.name||"").trim()))?posPrev:{});
     if(isQuick){
       const qty=_excelNumOrBlank(_excelValStr(sh,r,2));
       const par=_excelNumOrBlank(_excelValStr(sh,r,3));
@@ -4617,6 +4615,10 @@ function syncExcelToApp(silent){
       newStock.push({...prev,name,qty,par,unit:unit||prev.unit||"",cat,orderQty,note});
     }
   }
+  const _oldById=new Map((stock||[]).map(x=>[x.id,x]));
+  newStock.forEach(n=>{if(!n.id)n.id="stk_"+Date.now().toString(36)+"_"+Math.random().toString(36).slice(2,6);});
+  newStock.forEach(n=>{const o=_oldById.get(n.id);if(o){const b0=sNum(o.qty),a0=sNum(n.qty);if(Math.abs(a0-b0)>1e-9)stockMoves.unshift({id:"mv_xl_"+Date.now().toString(36)+"_"+Math.random().toString(36).slice(2,6),itemId:n.id,item:n.name,type:"count",qty:Math.abs(a0-b0),delta:a0-b0,before:b0,after:a0,unit:n.unit||"g",note:"แก้ยอดใน Excel",user:"",at:Date.now()});}});
+  stockMoves=stockMoves.slice(0,1500);
   _excelSyncing=true;
   try{
     stock=newStock;
@@ -4728,7 +4730,17 @@ function excelCellDown(e,addr){
   excelSelected=addr;excelDragMoved=false;
   if(e.shiftKey&&excelSelStart){excelSelEnd=p;renderExcelWorkbook();return;}
   excelSelStart=p;excelSelEnd=p;excelDragging=true;
-  renderExcelWorkbook();
+  excelPaintSelect();
+}
+function excelPaintSelect(){
+  const sh=excelSheet();
+  document.querySelectorAll("#excel-grid-wrap td.selected").forEach(t=>t.classList.remove("selected"));
+  const td=document.querySelector('#excel-grid-wrap td[data-cell="'+excelSelected+'"]');
+  if(td)td.classList.add("selected");
+  excelUpdateDragHighlight();
+  const cell=(sh&&sh.cells&&sh.cells[excelSelected])||{};
+  const ci=$("excel-cell-input");if(ci)ci.value=cell.f?"="+cell.f:(cell.v??"");
+  try{document.dispatchEvent(new CustomEvent("xl-selection"));}catch(e){}
 }
 function excelUpdateDragHighlight(){
   const b=excelNormBounds();
@@ -4759,6 +4771,7 @@ document.addEventListener("pointerup",()=>{
     excelDragging=false;
     document.querySelector("#excel-grid-wrap .excel-grid")?.classList.remove("xlr-selecting");
     if(excelDragMoved)updateExcelAggBar();
+    try{document.dispatchEvent(new CustomEvent("xl-selection"));}catch(e){}
   }
 });
 document.addEventListener("pointercancel",()=>{
@@ -5106,7 +5119,7 @@ const XCT_NOTE_KEY = "ss_cell_notes_v1";
 let xctStyles = {}, xctNotes = {};
 try { xctStyles = JSON.parse(localStorage.getItem(XCT_STYLE_KEY) || "{}") || {}; } catch (e) { xctStyles = {}; }
 try { xctNotes = JSON.parse(localStorage.getItem(XCT_NOTE_KEY) || "{}") || {}; } catch (e) { xctNotes = {}; }
-const xctActive = { recipe: null, stock: null, quick: null, yield: null };
+const xctActive = { recipe: null, stock: null, quick: null, yield: null, beef: null };
 const XCT_SWATCHES = ["#fff7ed","#fef3c7","#dcfce7","#dbeafe","#f3e8ff","#fee2e2","#f1f5f9"];
 
 function xctSave(){
@@ -5152,6 +5165,15 @@ function xctDescribeTarget(el){
     const rowId = it.id || it.name || idx;
     return { sheet:"quick", rowIndex:idx, col, key:`quick:${rowId}:${col}`, label:`แถว ${idx+1} · ${colLabel}` };
   }
+  // Beef table cell
+  if (el.closest("#beef-tbody")) {
+    const td = el.closest("td"), tr = el.closest("tr[data-bi]");
+    if (!td || !tr) return null;
+    const idx = Number(tr.dataset.bi), it = (window.beefStock || [])[idx], col = td.dataset.xk;
+    if (!it || !col || col === "idx" || col === "act") return null;
+    const colLabel = { name:"รายการ", opening:"ยกยอด", incoming:"ของเข้า", fz:"ตู้ฟรีซ", wm:"ตู้วอร์ม", tot:"รวมคงเหลือ", use:"ยอดใช้", unit:"หน่วย" }[col] || "คอลัมน์เพิ่มเอง";
+    return { sheet:"beef", rowIndex:idx, col, key:`beef:${it.id || idx}:${col}`, label:`แถว ${idx+1} · ${colLabel}` };
+  }
   // Yield cell
   if (el.closest(".yw-excel-grid")) {
     const id = el.id || "";
@@ -5181,6 +5203,9 @@ function xctFindEl(sheet, info){
   }
   if (sheet === "yield") {
     return $("yw-" + info.col);
+  }
+  if (sheet === "beef") {
+    return document.querySelector(`#beef-tbody tr[data-bi="${info.rowIndex}"] td[data-xk="${info.col}"]`);
   }
   return null;
 }
@@ -5236,6 +5261,15 @@ function applySheetCellStyles(sheet){
         xctApplyStyleToEl(el, xctStyles[k], xctNotes[k]);
       });
     });
+  } else if (sheet === "beef") {
+    document.querySelectorAll("#beef-tbody tr[data-bi]").forEach(tr => {
+      const it = (window.beefStock || [])[Number(tr.dataset.bi)]; if (!it) return;
+      tr.querySelectorAll("td[data-xk]").forEach(td => {
+        const col = td.dataset.xk; if (col === "idx" || col === "act") return;
+        const k = `beef:${it.id || tr.dataset.bi}:${col}`;
+        xctApplyStyleToEl(td, xctStyles[k], xctNotes[k]);
+      });
+    });
   } else if (sheet === "yield") {
     document.querySelectorAll(".yw-excel-grid [id^='yw-']").forEach(el => {
       const col = el.id.slice(3);
@@ -5250,7 +5284,7 @@ function renderSheetToolbars(){
     const sh = bar.dataset.xctSheet;
     const swHtml = XCT_SWATCHES.map(c=>`<button type="button" class="xct-sw" style="background:${c}" title="พื้น ${c}" onclick="xctPatchStyle('${sh}',{bg:'${c}',fg:'#2b2118'})"></button>`).join("");
     let rowTools = "";
-    if (sh === "recipe" || sh === "stock") {
+    if (sh === "recipe" || sh === "stock" || sh === "beef") {
       rowTools = `<button type="button" class="xct-btn" onclick="xctRowOp('${sh}','insAbove')" title="แทรกแถวบน">↑แทรก</button>
         <button type="button" class="xct-btn" onclick="xctRowOp('${sh}','insBelow')" title="แทรกแถวล่าง">↓แทรก</button>
         <button type="button" class="xct-btn" onclick="xctRowOp('${sh}','up')" title="ย้ายแถวขึ้น">▲</button>
@@ -5280,6 +5314,9 @@ function renderSheetToolbars(){
       <button type="button" class="xct-btn" onclick="xctToggleNote('${sh}')" title="เพิ่มหมายเหตุ/รายละเอียดบนช่อง">💬โน้ต</button>
       <button type="button" class="xct-btn" onclick="xctClearCell('${sh}')" title="ล้างสีและหมายเหตุช่องนี้">⎌ล้างสี</button>
       ${rowTools ? '<span class="xct-sep"></span>' + rowTools : ''}
+      <span class="xct-sep"></span><button type="button" class="xct-btn" onclick="xfsOpen('${sh}')" title="เปิดตารางนี้เป็น Excel Editor เต็มจอ ลากคลุมเซลล์/คอลัมน์ได้">⛶ แก้ไขเต็มจอ</button>
+      <button type="button" class="xct-btn" data-xtl-btn="${sh}" onclick="xtl.toggle('${sh}')" title="ปรับรูปแบบตาราง: ความกว้าง ซ่อน/ย้ายคอลัมน์ เพิ่มคอลัมน์ ความสูงแถว เรียงข้อมูล">📐 รูปแบบตาราง</button>
+      <div class="xtl-panel" id="xtl-panel-${sh}"></div>
       <div class="xct-note-pop" id="xct-npop-${sh}">
         <span style="font-weight:700;color:var(--xl-active)">โน้ตเซลล์:</span>
         <input type="text" id="xct-ninp-${sh}" placeholder="พิมพ์รายละเอียดเพิ่มเติมของช่องนี้..." onkeydown="if(event.key==='Enter'){event.preventDefault();xctSaveNote('${sh}');}">
@@ -5345,6 +5382,7 @@ function xctClearCell(sheet){
   if (sheet === "recipe") render();
   else if (sheet === "stock") renderStock();
   else if (sheet === "quick") renderQuickStock();
+  else if (sheet === "beef") renderBeefStock();
   else if (sheet === "yield") ywRender();
   updateSheetToolbarUi(sheet);
   toast(clearedCat ? "ล้างสีหมวด สีเซลล์ และหมายเหตุแล้ว" : "ล้างสีและหมายเหตุช่องแล้ว");
@@ -5391,6 +5429,15 @@ function xctRowOp(sheet, op){
     else if (op === "down") { moveRow("stock", i, 1); }
     else if (op === "dup") { const c = JSON.parse(JSON.stringify(stock[i])); c.id = mkId(); stock.splice(i+1, 0, c); saveStock(true); renderStock(); toast("ทำสำเนาแถวแล้ว"); }
     else if (op === "del") { const item = stock[i]; lastDeletedRow = { kind:"stock", index:i, item:JSON.parse(JSON.stringify(item)) }; delStock(i); xctActive.stock = null; updateSheetToolbarUi("stock"); showUndoToast("ลบ \"" + (item.name || "แถวนี้") + "\" แล้ว"); }
+  } else if (sheet === "beef") {
+    const arr = window.beefStock || []; if (!arr[i]) return;
+    const nid = () => "bf_" + Date.now().toString(36) + Math.random().toString(36).slice(2,5);
+    if (op === "del") { deleteBeefItem(i); xctActive.beef = null; updateSheetToolbarUi("beef"); return; }
+    if (op === "insAbove") arr.splice(i, 0, { id:nid(), name:"", opening:0, incoming:0, freezer:0, warm:0, unit:arr[i].unit || "g", par:0, note:"" });
+    else if (op === "insBelow") arr.splice(i+1, 0, { id:nid(), name:"", opening:0, incoming:0, freezer:0, warm:0, unit:arr[i].unit || "g", par:0, note:"" });
+    else if (op === "dup") { const c = JSON.parse(JSON.stringify(arr[i])); c.id = nid(); arr.splice(i+1, 0, c); }
+    else if (op === "up" || op === "down") { const j = i + (op === "up" ? -1 : 1); if (j < 0 || j >= arr.length) return; [arr[i], arr[j]] = [arr[j], arr[i]]; xctActive.beef.rowIndex = j; }
+    saveBeefStock(); renderBeefStock();
   } else if (sheet === "quick") {
     if (!stock[i]) return;
     if (op === "up") { moveRow("stock", i, -1); renderQuickStock(); }
@@ -5489,9 +5536,14 @@ try {
     </div>
   </div>
   <div id="ai-cfg" class="ai-cfg">
-    <div><b>โหมด Gemini Agent (ตัวเลือกเสริม)</b> · เมื่อใส่คีย์ AI จะเข้าใจคำสั่งอิสระหลายขั้นตอนและสั่งงานข้ามทุกโมดูลในแอปได้ทันที</div>
+    <div><b>โหมด AI Agent (ตัวเลือกเสริม)</b> · เลือกผู้ให้บริการแล้วใส่คีย์ AI จะเข้าใจภาษาพูดอิสระ หลายคำสั่งในประโยคเดียว และสั่งงานข้ามทุกโมดูลได้ทันที</div>
     <div class="ai-cfg-row">
-      <input id="ai-api-key" type="password" placeholder="วาง Gemini API Key..." autocomplete="off">
+      <select id="ai-provider" style="flex:1;min-width:120px"><option value="gemini">Google Gemini</option><option value="claude">Anthropic Claude</option><option value="openai">OpenAI / เข้ากันได้</option></select>
+      <input id="ai-model" type="text" placeholder="โมเดล (ว่าง = ค่าแนะนำ)" style="flex:1;min-width:120px" autocomplete="off">
+    </div>
+    <div class="ai-cfg-row"><input id="ai-base" type="text" placeholder="OpenAI-compatible URL (ไม่บังคับ)" autocomplete="off"></div>
+    <div class="ai-cfg-row">
+      <input id="ai-api-key" type="password" placeholder="วาง API Key ของผู้ให้บริการที่เลือก..." autocomplete="off">
       <button type="button" class="b save compact" onclick="aiSaveCfg()">บันทึก</button>
       <button type="button" class="b ghost compact" onclick="aiClearCfg()">ล้าง</button>
     </div>
@@ -5550,6 +5602,7 @@ try {
     aiBrain.aliases[a]=c;
     aiBrain.learnedCount=(aiBrain.learnedCount||0)+1;
     saveBrain();
+    try{NameLink.learnByName(alias,c);}catch(e){}
   }
   function brainLearnPhrase(rawPhrase,commandStr){
     const p=normalizeSpokenThai(rawPhrase).toLowerCase();
@@ -5573,8 +5626,24 @@ try {
   }
 
   // Spoken Thai / Informal normalizer (slang, fillers, Thai word numbers, spoken units)
+  function thaiNumWords(t){
+    const D={"ศูนย์":0,"หนึ่ง":1,"นึง":1,"เอ็ด":1,"สอง":2,"ยี่":2,"สาม":3,"สี่":4,"ห้า":5,"หก":6,"เจ็ด":7,"แปด":8,"เก้า":9};
+    const M={"สิบ":10,"ร้อย":100,"พัน":1000,"หมื่น":10000,"แสน":100000,"ล้าน":1000000};
+    const re=/(?:ศูนย์|หนึ่ง|นึง|เอ็ด|สอง|ยี่|สาม|สี่|ห้า|หก|เจ็ด|แปด|เก้า|สิบ|ร้อย|พัน|หมื่น|แสน|ล้าน)+/g;
+    const unit="(?=\\s*(?:กรัม|กก|กิโล|โล|ลิตร|มล|ขีด|ชิ้น|ถุง|ขวด|แพ็ค|แพ็ก|กล่อง|ฟอง|กระป๋อง|อัน|ซอง|ลัง|ห่อ|แผ่น|ใบ|ตัว|หัว|ก้อน))";
+    return t.replace(new RegExp(re.source+unit,"g"),run=>{
+      const toks=run.match(/ศูนย์|หนึ่ง|นึง|เอ็ด|สอง|ยี่|สาม|สี่|ห้า|หก|เจ็ด|แปด|เก้า|สิบ|ร้อย|พัน|หมื่น|แสน|ล้าน/g)||[];
+      let total=0,cur=0,have=false;
+      toks.forEach(k=>{
+        if(k in D){cur=D[k];have=true;}
+        else{const m=M[k];if(m===1000000){total=(total+(have?cur:1))*m;cur=0;have=false;}else{total+=(have?cur:1)*m;cur=0;have=false;}}
+      });
+      total+=cur;
+      return String(total);
+    });
+  }
   function normalizeSpokenThai(str){
-    let t=toArabicDigits(String(str||"")).trim();
+    let t=thaiNumWords(toArabicDigits(String(str||""))).trim();
     // Convert common spoken quantity phrases
     t=t.replace(/ครึ่งโล|ครึ่งกิโล/g,"500 กรัม")
        .replace(/ครึ่งลิตร/g,"500 มล.")
@@ -5624,19 +5693,7 @@ try {
       const idx=list.findIndex(it=>(it.name||"").trim().toLowerCase()===aliased.toLowerCase());
       if(idx>=0)return [{idx,name:list[idx].name,score:1.05}];
     }
-    const cands=[];
-    list.forEach((it,idx)=>{
-      const nm=(it.name||"").trim(),nl=nm.toLowerCase();
-      if(!nm)return;
-      let sc=0;
-      if(nl===ql)sc=1.0;
-      else if(nl.includes(ql)||ql.includes(nl))sc=0.78+Math.min(0.15,Math.min(ql.length,nl.length)/Math.max(ql.length,nl.length)*0.15);
-      else sc=thaiSim(ql,nl);
-      // Slight habit boost for frequently used items
-      const freq=aiBrain.itemFreq?.[nm]||0;
-      if(sc>=0.42)cands.push({idx,name:nm,score:sc+Math.min(0.06,freq*0.01)});
-    });
-    return cands.sort((a,b)=>b.score-a.score).slice(0,4);
+    return NameLink.rank(raw,list).map(c=>({idx:c.idx,name:c.name,score:c.score+Math.min(0.06,((aiBrain.itemFreq||{})[c.name]||0)*0.01)}));
   }
 
   function buildSmartStockCheck(query){
@@ -5769,7 +5826,7 @@ try {
   function updateModeSub(){
     const el=document.getElementById("ai-mode-sub");
     if(!el)return;
-    el.textContent=aiCfg.key?"Gemini Agent เปิดอยู่ · สั่งงานข้ามทุกโมดูลได้":"โหมดในเครื่องเต็มระบบ · สต็อก/สั่งซื้อ/สูตร/Yield/Excel";
+    el.textContent=aiCfg.key?({gemini:"Gemini",claude:"Claude",openai:"OpenAI"}[aiCfg.provider||"gemini"]||"AI")+" Agent เปิดอยู่ · เข้าใจภาษาพูด สั่งงานข้ามทุกโมดูลได้":"โหมดในเครื่องเต็มระบบ · สต็อก/สั่งซื้อ/สูตร/Yield/Excel";
   }
 
   function aiPulse(selector){
@@ -5796,6 +5853,7 @@ try {
       else if(act.type==="clean"){if(typeof toggleCleanMode==="function")toggleCleanMode();}
       else if(act.type==="undo"){aiUndoLast();}
       else if(act.type==="filterStock"){showTab("stock");setSubSheet("stock","balance");setStockFilter(act.filter||"all");if(act.query!=null&&$("stock-search")){$("stock-search").value=act.query;renderStock();}}
+      else if(act.type==="link"){try{NameLink.learnByName(act.alias,act.canonical);}catch(e){}const r=executeStructuredAction(act.act);if(r)aiPush("bot",r.msg,r.act?[r.act]:(r.acts||[]));}
       else if(act.type==="loadRecipe"){const el=$("saved");if(el){el.value=act.name;showTab("recipe");loadRecipe();}}
       if(act.pulse)aiPulse(act.pulse);
       if(act.close&&window.innerWidth<600)aiToggleDrawer(false);
@@ -5856,13 +5914,13 @@ try {
     const c=document.getElementById("ai-cfg");
     if(!c)return;
     c.classList.toggle("on");
-    if(c.classList.contains("on")){updateBrainStat();const k=document.getElementById("ai-api-key");if(k)k.value=aiCfg.key||"";}
+    if(c.classList.contains("on")){updateBrainStat();const k=document.getElementById("ai-api-key");if(k)k.value=aiCfg.key||"";const pv=document.getElementById("ai-provider"),md=document.getElementById("ai-model"),bs=document.getElementById("ai-base");if(pv)pv.value=aiCfg.provider||"gemini";if(md)md.value=aiCfg.model||"";if(bs)bs.value=aiCfg.base||"";}
   };
   window.aiSaveCfg=function(){
     const v=(document.getElementById("ai-api-key")?.value||"").trim();
-    aiCfg.key=v;saveJson(AI_CFG_KEY,aiCfg);updateModeSub();
+    aiCfg.key=v;aiCfg.provider=document.getElementById("ai-provider")?.value||"gemini";aiCfg.model=(document.getElementById("ai-model")?.value||"").trim();aiCfg.base=(document.getElementById("ai-base")?.value||"").trim();saveJson(AI_CFG_KEY,aiCfg);updateModeSub();
     document.getElementById("ai-cfg")?.classList.remove("on");
-    if(typeof toast==="function")toast(v?"เปิดโหมด Gemini Agent แล้ว":"ใช้โหมดในเครื่องเต็มระบบ (ออฟไลน์)");
+    if(typeof toast==="function")toast(v?"เปิดโหมด AI Agent แล้ว ("+({gemini:"Gemini",claude:"Claude",openai:"OpenAI"}[aiCfg.provider]||"")+")":"ใช้โหมดในเครื่องเต็มระบบ (ออฟไลน์)");
   };
   window.aiClearCfg=function(){
     aiCfg.key="";saveJson(AI_CFG_KEY,aiCfg);
@@ -5896,9 +5954,11 @@ try {
   };
 
   function findStockIndex(name){
-    const cands=findStockCandidates(name,Array.isArray(stock)?stock:[]);
-    if(!cands.length)return -1;
-    return cands[0].score>=0.58?cands[0].idx:-1;
+    const list=Array.isArray(stock)?stock:[];
+    const r=NameLink.resolve(name,list);
+    if(r.level==="ambiguous")throw {ambiguous:true,name,cands:r.cands.slice(0,4).map(c=>list[c.idx].name)};
+    if(r.level==="none"||(r.level==="fuzzy"&&r.score<0.7))return -1;
+    return r.idx;
   }
   function ensureCatId(catName){
     const nm=String(catName||"").trim();if(!nm)return "";
@@ -6010,7 +6070,41 @@ try {
   }
 
   // Unified structured action executor (used by both offline parser & Gemini Agent)
+  function convQty(it,qty,unit){
+    const u0=String(unit||"").trim().toLowerCase(),s0=String(it.unit||"").trim().toLowerCase();
+    if(!u0||u0===s0||!Number.isFinite(qty))return {ok:false,qty};
+    const nm={"กก.":"kg","กก":"kg","กิโล":"kg","กิโลกรัม":"kg","โล":"kg","kg":"kg","กรัม":"g","g":"g","ขีด":"khid","ลิตร":"l","l":"l","มล.":"ml","มล":"ml","ml":"ml"};
+    const U=nm[u0]||u0,S=nm[s0]||s0,base={kg:1000,g:1,khid:100,l:1000,ml:1};
+    const fam=x=>(x==="kg"||x==="g"||x==="khid")?"w":(x==="l"||x==="ml")?"v":x;
+    if(base[U]&&base[S]&&fam(U)===fam(S)){const q=qty*base[U]/base[S];return {ok:true,qty:Number(q.toFixed(4)),note:q===qty?"":"(แปลง "+qty+" "+unit+" → "+Number(q.toFixed(2))+" "+(it.unit||"")+")"};}
+    const g=(typeof gramsPerStockUnit==="function")?gramsPerStockUnit(it.unit,it):null;
+    if(base[U]&&fam(U)==="w"&&g&&g>0&&!base[S]){const q=qty*base[U]/g;return {ok:true,qty:Number(q.toFixed(4)),note:"(แปลง "+qty+" "+unit+" → "+Number(q.toFixed(2))+" "+(it.unit||"")+")"};}
+    return {ok:false,qty};
+  }
+  function aiAmbiguousReply(act,e){
+    const acts=e.cands.map(n=>({label:n,type:"link",alias:e.name,canonical:n,act:Object.assign({},act,{name:n})}));
+    return {msg:"“"+e.name+"” ตรงกับหลายรายการ เลือกอันที่หมายถึง (ผมจะจำไว้ใช้ครั้งหน้า):",acts};
+  }
   function executeStructuredAction(act){
+    try{
+      if(act&&act.name&&["add_stock","set_stock","deduct_stock","set_order","set_par"].includes(act.op)){
+        const list=Array.isArray(stock)?stock:[],r=NameLink.resolve(act.name,list);
+        if(r.level==="ambiguous")return aiAmbiguousReply(act,{name:act.name,cands:r.cands.slice(0,4).map(c=>list[c.idx].name)});
+        if(r.idx>=0&&(r.level!=="fuzzy"||r.score>=0.7)){
+          const it=list[r.idx],a2=Object.assign({},act,{name:it.name});
+          if(act.unit){const key=act.op==="set_par"?"par":"qty",cv=convQty(it,Number(act[key]),act.unit);if(cv.ok){a2[key]=cv.qty;a2.unit=it.unit||act.unit;a2._conv=cv.note;}}
+          const out=_executeStructuredAction(a2);
+          if(out&&a2._conv&&out.msg)out.msg+=" "+a2._conv;
+          return out;
+        }
+      }
+      return _executeStructuredAction(act);
+    }catch(e){
+      if(e&&e.ambiguous)return aiAmbiguousReply(act,e);
+      throw e;
+    }
+  }
+  function _executeStructuredAction(act){
     if(!act||!act.op)return null;
     const op=act.op;if(act.name)brainTrackItem(act.name);brainTrackHabit(op);
     if(op==="add_stock"){
@@ -6027,7 +6121,7 @@ try {
         refreshAllStockViews();
         return {msg:`✓ เติมสต็อก “${stock[idx].name}” +${qty} (${prev} → ${stock[idx].qty} ${stock[idx].unit||unit})`,act:{label:"↗ ดูในสต็อก",type:"tab",tab:"stock",sub:"balance"}};
       }else{
-        stock.push({name:nm,qty,par:act.par!=null?Number(act.par):"",unit,cat:act.cat?ensureCatId(act.cat):"",orderQty:"",checked:false});
+        stock.push({id:"stk_"+Date.now().toString(36)+Math.random().toString(36).slice(2,6),name:nm,qty,par:act.par!=null?Number(act.par):"",unit,cat:act.cat?ensureCatId(act.cat):"",orderQty:"",checked:false});
         refreshAllStockViews();
         return {msg:`✓ เพิ่มรายการใหม่ “${nm}” ${qty} ${unit} เข้าหน้าสต็อกแล้ว`,act:{label:"↗ ดูในสต็อก",type:"tab",tab:"stock",sub:"balance"}};
       }
@@ -6036,7 +6130,7 @@ try {
       const idx=findStockIndex(act.name);if(idx<0)return {msg:`ไม่พบ “${act.name}” ในสต็อก`};
       pushUndo("แก้ยอด "+stock[idx].name);
       const prev=stock[idx].qty??0,val=Number(act.qty);
-      stock[idx].qty=val;
+      if(typeof addStockMove==="function"){stock[idx].qty=prev;addStockMove(idx,"count",val,"AI ตั้งยอดตามที่นับ","AI");}else stock[idx].qty=val;
       if(act.unit)stock[idx].unit=act.unit;
       if(act.cat)stock[idx].cat=ensureCatId(act.cat);
       refreshAllStockViews();
@@ -6049,7 +6143,7 @@ try {
       if(typeof addStockMove==="function"&&val>0){addStockMove(idx,"issue",Math.min(prev,val),"AI ผู้ช่วยตัด/เบิก","AI");}
       else{stock[idx].qty=Math.max(0,prev-val);}
       refreshAllStockViews();
-      return {msg:`✓ ลดสต็อก “${stock[idx].name}” ออก ${val} (${prev} → ${stock[idx].qty} ${stock[idx].unit||""})`,act:{label:"↗ ดูในสต็อก",type:"tab",tab:"stock",sub:"balance"}};
+      return {msg:`✓ ลดสต็อก “${stock[idx].name}” ออก ${Math.min(prev,val)} (${prev} → ${stock[idx].qty} ${stock[idx].unit||""})`+(val>prev?" ⚠ ยอดไม่พอ ตัดเท่าที่มี":""),act:{label:"↗ ดูในสต็อก",type:"tab",tab:"stock",sub:"balance"}};
     }
     if(op==="set_par"){
       const idx=findStockIndex(act.name);if(idx<0)return {msg:`ไม่พบ “${act.name}” ในสต็อก`};
@@ -6070,13 +6164,42 @@ try {
       const idx=findStockIndex(act.name);
       pushUndo("สั่งเพิ่ม "+act.name);
       if(idx<0){
-        stock.push({name:act.name,qty:0,par:"",unit:act.unit||"กรัม",orderQty:Number(act.qty),checked:false});
+        stock.push({id:"stk_"+Date.now().toString(36)+Math.random().toString(36).slice(2,6),name:act.name,qty:0,par:"",unit:act.unit||"กรัม",orderQty:Number(act.qty),checked:false});
         refreshAllStockViews();
         return {msg:`✓ เพิ่ม “${act.name}” พร้อมยอดสั่งเพิ่ม ${act.qty} ${act.unit||"กรัม"}`,act:{label:"🛒 หน้าสั่งซื้อ",type:"tab",tab:"quick"}};
       }
       const prev=stock[idx].orderQty||0;stock[idx].orderQty=Number(act.qty);
       refreshAllStockViews();
       return {msg:`✓ ตั้งสั่งเพิ่ม “${stock[idx].name}” ${prev} → ${act.qty} ${stock[idx].unit||""}`,act:{label:"🛒 หน้าสั่งซื้อ",type:"tab",tab:"quick"}};
+    }
+    if(op==="beef_deduct"||op==="beef_receive"||op==="beef_move"){
+      const bl=Array.isArray(window.beefStock)?window.beefStock:[];
+      const r=NameLink.resolve(act.name,bl);
+      if(r.level==="none")return {msg:`ไม่พบ “${act.name}” ในสต็อกเนื้อ`};
+      if(r.level==="ambiguous")throw {ambiguous:true,name:act.name,cands:r.cands.slice(0,4).map(c=>bl[c.idx].name)};
+      const it=bl[r.idx],qty=Math.max(0,Number(act.qty)||0);
+      if(!(qty>0))return {msg:"ระบุจำนวนก่อนนะครับ"};
+      const cv=convQty({unit:it.unit||"g"},qty,act.unit),q=cv.ok?cv.qty:qty;
+      pushUndo("เนื้อ "+it.name);
+      const stamp=new Date().toLocaleString("th-TH",{hour:"2-digit",minute:"2-digit",day:"2-digit",month:"2-digit"});
+      const w=Number(it.warm||0),f=Number(it.freezer||0);let msg="";
+      if(op==="beef_deduct"){
+        const fw=Math.min(w,q),ff=Math.min(f,q-fw);it.warm=w-fw;it.freezer=f-ff;
+        if(Array.isArray(window.beefLog))window.beefLog.unshift({name:it.name,label:"เบิก/ใช้",qty:fw+ff,unit:it.unit||"g",note:"สั่งผ่าน AI",at:stamp});
+        msg=`✓ ตัดเนื้อ “${it.name}” ${(fw+ff).toLocaleString("th-TH")} ${it.unit||"g"} (วอร์ม ${fw.toLocaleString("th-TH")} · ฟรีซ ${ff.toLocaleString("th-TH")})`+(q>fw+ff?` ⚠ ขาดอีก ${(q-fw-ff).toLocaleString("th-TH")}`:"");
+      }else if(op==="beef_receive"){
+        it.incoming=Number(it.incoming||0)+q;it.freezer=f+q;
+        if(Array.isArray(window.beefLog))window.beefLog.unshift({name:it.name,label:"รับเข้า",qty:q,unit:it.unit||"g",note:"สั่งผ่าน AI",at:stamp});
+        msg=`✓ รับเนื้อ “${it.name}” +${q.toLocaleString("th-TH")} ${it.unit||"g"} เข้าตู้ฟรีซ`;
+      }else{
+        const back=act.dir==="w2f",m=Math.min(q,back?w:f);
+        if(back){it.warm=w-m;it.freezer=f+m;}else{it.freezer=f-m;it.warm=w+m;}
+        if(Array.isArray(window.beefLog))window.beefLog.unshift({name:it.name,label:back?"วอร์ม → ฟรีซ":"ฟรีซ → วอร์ม",qty:m,unit:it.unit||"g",note:"สั่งผ่าน AI",at:stamp});
+        msg=`✓ ย้ายเนื้อ “${it.name}” ${back?"วอร์ม→ฟรีซ":"ฟรีซ→วอร์ม"} ${m.toLocaleString("th-TH")} ${it.unit||"g"}`+(q>m?` (มีไม่พอ ย้ายได้เท่าที่มี)`:"");
+      }
+      if(typeof saveBeefStock==="function")saveBeefStock();
+      if(typeof renderBeefStock==="function")renderBeefStock();
+      return {msg,act:{label:"↗ เปิดสต็อกเนื้อ",type:"tab",tab:"stock",sub:"beef"}};
     }
     if(op==="auto_fill_orders"){
       const low=(stock||[]).filter(it=>Number(it.par||0)>0&&Number(it.qty||0)<Number(it.par));
@@ -6147,6 +6270,88 @@ try {
   }
 
   // Offline single-clause parser
+  // ===== Flexible local NLU: sentence -> [name, quantity, unit, verb] groups (no fixed word order) =====
+  const SP_UNITS="กรัม|กก\\.|กก|กิโลกรัม|กิโล|โล|ขีด|ลิตร|มล\\.|มล|ชิ้น|ถุง|ขวด|แพ็ค|แพ็ก|กล่อง|ฟอง|กระป๋อง|อัน|ซอง|ลัง|ห่อ|แผ่น|ใบ|ตัว|หัว|ก้อน|kg|ml|g|l";
+  const SP_VERBS=[
+    ["set_order",["สั่งเพิ่ม","สั่งซื้อ","ต้องซื้อ","ต้องสั่ง","สั่ง"]],
+    ["set_par",["ขั้นต่ำ","ต่ำสุด","ตั้งเตือน"]],
+    ["deduct_stock",["ใช้ไป","ใช้หมด","ใช้","เบิก","ตัด","หัก","ลด","เอาไป","เอาออก","หยิบ","ทิ้ง","เสียหาย","หมดไป","ผลิตไป"]],
+    ["set_stock",["นับได้","นับแล้ว","นับ","เหลืออยู่","เหลือ","ยอดจริง","มีอยู่","ตอนนี้มี","ตั้งยอด","เท่ากับ","แก้ยอด","ปรับยอด"]],
+    ["add_stock",["รับเข้า","รับของ","ของเข้า","เติม","เพิ่มสต็อก","เพิ่ม","ซื้อมา","ซื้อเพิ่ม","มาส่ง","ส่งมา","ได้มา","ได้เพิ่ม","บวก","ซื้อ"]]
+  ].map(([op,w])=>[op,new RegExp(w.slice().sort((x,y)=>y.length-x.length).join("|"))]);
+  const SP_TOK=SP_VERBS.flatMap(v=>v[1].source.split("|")).sort((x,y)=>y.length-x.length).join("|");
+  const SP_HAS_VERB=new RegExp(SP_TOK);
+  function spDetect(seg){for(const [op,re] of SP_VERBS){if(re.test(seg||""))return op;}return null;}
+  function spClean(seg){
+    let t=String(seg||"").replace(/[,;:!?()\[\]"'“”]/g," ").trim();
+    const lead=new RegExp("^(?:\\s*(?:"+SP_TOK+"|ของ|จำนวน|อีก|ไป|แล้ว|นะ|ครับ|ค่ะ|คะ|หน่อย|ที|ให้|เป็น|ว่า|วันนี้|เมื่อกี้|ตอนนี้|ประมาณ|ราว|เกือบ|และ|กับ|แล้วก็|ก็))+\\s*");
+    const trail=new RegExp("\\s*(?:(?:"+SP_TOK+"|ไป|แล้ว|เป็น|อีก|ประมาณ|จำนวน|ราว|เกือบ|นะ|ครับ|ค่ะ|คะ|ด้วย|และ|กับ|ก็)\\s*)+$");
+    t=t.replace(lead,"").replace(trail,"");
+    return t.replace(/\s{2,}/g," ").trim();
+  }
+  function spPick(name){
+    const st=Array.isArray(stock)?stock:[],bf=Array.isArray(window.beefStock)?window.beefStock:[];
+    const a=NameLink.resolve(name,st),b=NameLink.resolve(name,bf);
+    if(b.level!=="none"&&(a.level==="none"||b.score>a.score+0.04))return {pool:"beef",r:b,list:bf};
+    return {pool:"stock",r:a,list:st};
+  }
+  function smartParse(text){
+    const t=normalizeSpokenThai(text);if(!t)return null;
+    const msgs=[],acts=[];
+    const defaultOp=aiStockMode==="set"?"set_stock":"add_stock";
+    const re=new RegExp("(\\d+(?:\\.\\d+)?)\\s*("+SP_UNITS+")?","gi");
+    const qs=[];let m;
+    while((m=re.exec(t))){qs.push({n:Number(m[1]),unit:(m[2]||"").replace(/^โล$/,"กก."),s:m.index,e:m.index+m[0].length});}
+    const emit=(act,pickInfo)=>{
+      const r=executeStructuredAction(act);
+      if(r){msgs.push(r.msg);if(r.act)acts.push(r.act);if(r.acts)acts.push(...r.acts);}
+    };
+    const handle=(name,op,q)=>{
+      const pk=spPick(name);
+      if(pk.r.level==="ambiguous"){const r=aiAmbiguousReply({op:pk.pool==="beef"?(op==="deduct_stock"?"beef_deduct":"beef_receive"):op,name,qty:q?q.n:0,unit:q?q.unit:""},{name,cands:pk.r.cands.slice(0,4).map(c=>pk.list[c.idx].name)});msgs.push(r.msg);acts.push(...r.acts);return;}
+      if(pk.r.level==="none"||(pk.r.level==="fuzzy"&&pk.r.score<0.7)){msgs.push("ไม่พบ “"+name+"” ในสต็อก (สอนผมได้ เช่น “สอน: "+name+" = ชื่อในสต็อก”)");return;}
+      const canon=pk.list[pk.r.idx].name;
+      if(!q){emit({op:pk.pool==="beef"?"beef_deduct":"set_stock",name:canon,qty:0});return;}
+      if(pk.pool==="beef"){
+        if(op==="deduct_stock")emit({op:"beef_deduct",name:canon,qty:q.n,unit:q.unit});
+        else if(op==="add_stock")emit({op:"beef_receive",name:canon,qty:q.n,unit:q.unit});
+        else msgs.push("สต็อกเนื้อ “"+canon+"”: แก้ยอดฟรีซ/วอร์มได้ตรงในตารางสต็อกเนื้อ หรือพูดว่า “ใช้/เบิก/รับเข้า”");
+        return;
+      }
+      if(op==="set_par")emit({op:"set_par",name:canon,par:q.n,unit:q.unit});
+      else if(op==="set_order")emit({op:"set_order",name:canon,qty:q.n,unit:q.unit});
+      else emit({op,name:canon,qty:q.n,unit:q.unit});
+    };
+    if(!qs.length){
+      if(/ใกล้หมด|ของหมด|หมดอายุ|อะไรหมด|ไหมหมด/.test(t))return null;
+      const z=t.match(/^(.+?)\s*(?:หมด(?:แล้ว|ไปแล้ว|เกลี้ยง|ไป)?|ไม่เหลือ(?:แล้ว)?|ไม่มีแล้ว)$/);
+      if(!z)return null;
+      const nm=spClean(z[1]);if(!nm||nm.length<2)return null;
+      const pk=spPick(nm);
+      if(pk.r.level==="none"||pk.r.level==="fuzzy"&&pk.r.score<0.7)return null;
+      if(pk.r.level==="ambiguous"){const r=aiAmbiguousReply({op:"set_stock",name:nm,qty:0},{name:nm,cands:pk.r.cands.slice(0,4).map(c=>pk.list[c.idx].name)});return {msg:r.msg,acts:r.acts};}
+      if(pk.pool==="beef")return {msg:"“"+pk.list[pk.r.idx].name+"” อยู่ในสต็อกเนื้อ — ระบุจำนวนที่ใช้ เช่น “ใช้"+pk.list[pk.r.idx].name+" 500 กรัม”",acts:[]};
+      emit({op:"set_stock",name:pk.list[pk.r.idx].name,qty:0});
+      return {msg:msgs.join("\n"),acts};
+    }
+    const seg=[];
+    qs.forEach((q,i)=>{seg[i]=t.slice(i===0?0:qs[i-1].e,q.s);});
+    seg[qs.length]=t.slice(qs[qs.length-1].e);
+    let lastOp=null,lastName="";
+    qs.forEach((q,i)=>{
+      const before=spClean(seg[i]),after=spClean(seg[i+1]);
+      let name="";
+      if(before)name=before;
+      else if(i===qs.length-1&&after)name=after;
+      else name=lastName;
+      if(!name||name.length<2)return;
+      let op=spDetect(seg[i])||((i===qs.length-1)?spDetect(seg[i+1]):null)||lastOp||defaultOp;
+      lastOp=op;lastName=name;
+      handle(name,op,q);
+    });
+    return msgs.length?{msg:msgs.join("\n"),acts}:null;
+  }
+
   function parseOfflineClause(raw,ctx){
     const text=toArabicDigits(raw).trim();
     const uList="(กรัม|กก\\.|กิโล|กิโลกรัม|ขีด|ลิตร|มล\\.|ชิ้น|ถุง|ขวด|แพ็ค|แพ็ก|กล่อง|ฟอง|กระป๋อง|อัน|ซอง)";
@@ -6213,14 +6418,14 @@ try {
 
     // Explicit "บวกเพิ่ม" always adds to existing stock
     m=text.match(new RegExp(`^(?:บวกเพิ่ม|บวก)\\s*(.+?)\\s+(\\d+(?:\\.\\d+)?)\\s*${uList}?(?:\\s*(?:ขั้นต่ำ|par)\\s*(\\d+(?:\\.\\d+)?))?(?:\\s*หมวด\\s*(.+))?$`, "i"));
-    if(m){if(ctx)ctx.lastOp="add_stock";return executeStructuredAction({op:"add_stock",name:m[1].trim(),qty:Number(m[2]),unit:m[3]||"กรัม",par:m[4]||"",cat:(m[5]||"").trim()});}
+    if(m){if(ctx)ctx.lastOp="add_stock";return executeStructuredAction({op:"add_stock",name:m[1].trim(),qty:Number(m[2]),unit:m[3]||"",par:m[4]||"",cat:(m[5]||"").trim()});}
 
     // Add / increment stock (respects user's selected aiStockMode if "set"!)
     m=text.match(new RegExp(`^(?:เพิ่มสต็อก|เพิ่ม|เติม|รับเข้า)\\s*(.+?)\\s+(\\d+(?:\\.\\d+)?)\\s*${uList}?(?:\\s*(?:ขั้นต่ำ|par)\\s*(\\d+(?:\\.\\d+)?))?(?:\\s*หมวด\\s*(.+))?$`, "i"));
     if(m){
       const op=aiStockMode==="set"?"set_stock":"add_stock";
       if(ctx)ctx.lastOp=op;
-      return executeStructuredAction({op,name:m[1].trim(),qty:Number(m[2]),unit:m[3]||"กรัม",par:m[4]||"",cat:(m[5]||"").trim()});
+      return executeStructuredAction({op,name:m[1].trim(),qty:Number(m[2]),unit:m[3]||"",par:m[4]||"",cat:(m[5]||"").trim()});
     }
 
     // Delete stock
@@ -6232,13 +6437,13 @@ try {
     m=text.match(new RegExp(`^([^\\d,;=]+?)\\s+(\\d+(?:\\.\\d+)?)\\s*${uList}?(?:\\s*(?:ขั้นต่ำ|par)\\s*(\\d+(?:\\.\\d+)?))?(?:\\s*หมวด\\s*(.+))?$`,"i"));
     if(m){
       const nm=m[1].trim();
-      if(nm&&!/^(?:วิเคราะห์|สรุป|ของใกล้หมด|เปิด|หน้า|ดู|หา|ค้นหา|กรอง|อยาก|ช่วย|แนะนำ|ใส่สูตร|เซลล์|บันทึก|คู่มือ|ส่งออก|สำรอง|ลบ)/.test(nm)){
+      if(nm&&!SP_HAS_VERB.test(nm)&&!/^(?:วิเคราะห์|สรุป|ของใกล้หมด|เปิด|หน้า|ดู|หา|ค้นหา|กรอง|อยาก|ช่วย|แนะนำ|ใส่สูตร|เซลล์|บันทึก|คู่มือ|ส่งออก|สำรอง|ลบ)/.test(nm)){
         const op=(ctx&&ctx.lastOp)||(aiStockMode==="set"?"set_stock":"add_stock");
         if(ctx&&!ctx.lastOp)ctx.lastOp=op;
         if(op==="set_par")return executeStructuredAction({op:"set_par",name:nm,par:Number(m[2]),unit:m[3]||""});
         if(op==="set_order")return executeStructuredAction({op:"set_order",name:nm,qty:Number(m[2]),unit:m[3]||""});
         if(op==="deduct_stock")return executeStructuredAction({op:"deduct_stock",name:nm,qty:Number(m[2])});
-        return executeStructuredAction({op,name:nm,qty:Number(m[2]),unit:m[3]||"กรัม",par:m[4]||"",cat:(m[5]||"").trim()});
+        return executeStructuredAction({op,name:nm,qty:Number(m[2]),unit:m[3]||"",par:m[4]||"",cat:(m[5]||"").trim()});
       }
     }
 
@@ -6272,51 +6477,98 @@ try {
       actions:[{label:"📊 วิเคราะห์ทั้งระบบ",type:"quick",q:"วิเคราะห์การใช้งานทั้งระบบ"},{label:"🧾 สแกนบิล",type:"receipt"},{label:"📊 Excel เต็ม",type:"excel",kind:"stock"}]}
   ];
 
-  // Full-system Gemini Agent (returns structured JSON {reply, actions})
-  async function callGeminiAgent(userText){
+  // ===== Full-system LLM agent (Gemini / Claude / OpenAI-compatible) -> structured JSON {reply, actions, clarify} =====
+  function buildAgentSystem(){
+    const named=(Array.isArray(stock)?stock:[]).filter(it=>(it.name||"").trim());
+    const stockLines=named.slice(0,320).map(it=>`${it.name}|${it.qty===""||it.qty==null?0:it.qty}${it.unit||""}|ขั้นต่ำ${it.par===""||it.par==null?"-":it.par}`).join("\n");
+    const beefLines=(Array.isArray(window.beefStock)?window.beefStock:[]).filter(b=>(b.name||"").trim()).slice(0,120).map(b=>`${b.name}|ฟรีซ${b.freezer||0}|วอร์ม${b.warm||0}${b.unit||"g"}`).join("\n");
+    const aliasLines=Object.values((window.NameLink&&NameLink.aliases())||{}).slice(0,120).map(v=>`${v.alias||""}=${v.name}`).join(", ");
+    const recipes=typeof getSaved==="function"?Object.keys(getSaved()||{}).slice(0,60).join(", "):"";
+    const low=named.filter(it=>Number(it.par||0)>0&&Number(it.qty||0)<Number(it.par)).map(it=>`${it.name}:${it.qty}/${it.par}`).slice(0,30).join(", ");
+    return `คุณคือผู้ช่วยครัวอัจฉริยะในแอป Ss Kitchen Manager (ร้านอาหาร/ครัวร้อน) ภาษาหลักคือภาษาไทยแบบพูด มีคำย่อ ภาษาปาก และตัวเลขเป็นคำ (เช่น "สองโล", "ห้าร้อยกรัม", "ครึ่งโล")
+งานของคุณ: เข้าใจเจตนาจากภาษาพูดแล้วแปลงเป็นคำสั่งที่แอปทำจริงได้ ถูกต้องและตรงประเด็น ตอบเป็น JSON เท่านั้น ห้ามมีข้อความอื่นนอก JSON
+รูปแบบ: {"reply":"ข้อความตอบสั้นๆ ภาษาไทย","actions":[...],"clarify":null}
+ถ้าไม่แน่ใจจริงๆ (ชื่อกำกวมหลายรายการ ขาดจำนวน ไม่รู้ว่าเพิ่มหรือลด) ให้ actions เป็น [] และใส่ "clarify":{"question":"คำถามสั้นๆ","options":[{"label":"ปุ่มตัวเลือก","command":"คำสั่งภาษาไทยเต็มที่กดแล้วทำได้ทันที"}]} (ไม่เกิน 4 ตัวเลือก)
+กฎการตีความ:
+- ใช้/เบิก/ตัด/หัก/เอาไป/ทิ้ง/เสีย = deduct_stock · รับเข้า/ซื้อมา/มาส่ง/เติม/ของเข้า = add_stock · นับได้/เหลือ/ยอดจริง/ตั้งยอด = set_stock (ทับยอด) · "X หมดแล้ว" = set_stock qty 0
+- ประโยคเดียวมีหลายรายการให้แตกเป็นหลาย actions · อย่าเดาตัวเลขที่ผู้ใช้ไม่ได้พูด · ใส่ "unit" ตามที่ผู้ใช้พูด (แอปแปลงหน่วยให้เอง)
+- "name" ให้ใช้ชื่อตรงกับรายการสต็อกด้านล่างเมื่อมั่นใจ ถ้าผู้ใช้เรียกชื่อสั้น/ชื่อเล่นให้ใช้ชื่อที่ผู้ใช้พูดมาตรงๆ แล้วแอปจะจับคู่และถามเองถ้ากำกวม
+- รายการที่อยู่ในรายการ "สต็อกเนื้อ" ใช้ beef_* ไม่ใช่ *_stock
+- เป็นคำถามหรือขอข้อมูล: ตอบใน reply ด้วยข้อมูลจริงด้านล่าง actions ว่าง
+actions ที่รองรับ:
+{"op":"add_stock","name":"","qty":0,"unit":"","par":"","cat":""} {"op":"set_stock","name":"","qty":0,"unit":""} {"op":"deduct_stock","name":"","qty":0,"unit":""}
+{"op":"set_par","name":"","par":0,"unit":""} {"op":"set_cat","name":"","cat":""} {"op":"set_order","name":"","qty":0,"unit":""} {"op":"auto_fill_orders"} {"op":"delete_stock","name":""}
+{"op":"beef_deduct","name":"","qty":0,"unit":"กรัม"} {"op":"beef_receive","name":"","qty":0,"unit":""} {"op":"beef_move","name":"","qty":0,"dir":"f2w|w2f"}
+{"op":"recipe_ratio","ratio":2} {"op":"recipe_add","name":"","orig":100} {"op":"recipe_load","name":""} {"op":"add_yield","name":"","raw":1000,"net":800,"note":""}
+{"op":"excel_set_cell","cell":"A1","value":"=SUM(B2:B5)"} {"op":"open_tab","tab":"home|recipe|stock|quick|yield|history|settings","sub":""} {"op":"open_excel","kind":"stock|quick"} {"op":"open_receipt"} {"op":"export_stock"} {"op":"export_backup"} {"op":"toggle_clean"}
+ข้อมูลสดของร้านตอนนี้ (วันที่ ${new Date().toLocaleDateString("th-TH")}):
+[สต็อก ชื่อ|คงเหลือ|ขั้นต่ำ]
+${stockLines||"(ว่าง)"}
+[สต็อกเนื้อ]
+${beefLines||"(ว่าง)"}
+[ชื่อเรียกที่เคยสอน] ${aliasLines||"-"}
+[สูตรที่บันทึก] ${recipes||"-"} · สูตรปัจจุบัน ratio=${typeof ratio==="number"?ratio:1} แถว=${(rows||[]).length}
+[ใกล้หมด] ${low||"ไม่มี"}
+[หมวด] ${(cats||[]).map(c=>c.name).join(", ")}
+โหมดตั้งยอดเริ่มต้นเมื่อผู้ใช้พูดแค่ "ชื่อ + จำนวน": ${aiStockMode==="set"?"ทับยอด (set_stock)":"บวกเพิ่ม (add_stock)"}`;
+  }
+  function parseJsonLoose(raw){
+    let t=String(raw||"").trim().replace(/^```(?:json)?/i,"").replace(/```$/,"").trim();
+    try{return JSON.parse(t);}catch(e){}
+    const a=t.indexOf("{"),b=t.lastIndexOf("}");
+    if(a>=0&&b>a){try{return JSON.parse(t.slice(a,b+1));}catch(e){}}
+    return null;
+  }
+  async function llmRequest(system,history,userText){
+    const prov=aiCfg.provider||"gemini",key=aiCfg.key;
+    if(prov==="claude"){
+      const msgs=history.map(h=>({role:h.role==="user"?"user":"assistant",content:h.text})).concat([{role:"user",content:userText}]);
+      const res=await fetch("https://api.anthropic.com/v1/messages",{method:"POST",headers:{"content-type":"application/json","x-api-key":key,"anthropic-version":"2023-06-01","anthropic-dangerous-direct-browser-access":"true"},
+        body:JSON.stringify({model:aiCfg.model||"claude-haiku-5-5",max_tokens:1500,temperature:0.1,system,messages:msgs})});
+      if(!res.ok)throw new Error("claude "+res.status);
+      const d=await res.json();return (d.content||[]).map(x=>x.text||"").join("");
+    }
+    if(prov==="openai"){
+      const url=(aiCfg.base&&/^https?:\/\//.test(aiCfg.base))?aiCfg.base:"https://api.openai.com/v1/chat/completions";
+      const msgs=[{role:"system",content:system}].concat(history.map(h=>({role:h.role==="user"?"user":"assistant",content:h.text})),[{role:"user",content:userText}]);
+      const res=await fetch(url,{method:"POST",headers:{"content-type":"application/json","authorization":"Bearer "+key},body:JSON.stringify({model:aiCfg.model||"gpt-4o-mini",temperature:0.1,response_format:{type:"json_object"},messages:msgs})});
+      if(!res.ok)throw new Error("openai "+res.status);
+      const d=await res.json();return d?.choices?.[0]?.message?.content||"";
+    }
+    const model=aiCfg.model||"gemini-2.0-flash";
+    const contents=history.map(h=>({role:h.role==="user"?"user":"model",parts:[{text:h.text}]})).concat([{role:"user",parts:[{text:userText}]}]);
+    const res=await fetch("https://generativelanguage.googleapis.com/v1beta/models/"+encodeURIComponent(model)+":generateContent?key="+encodeURIComponent(key),{method:"POST",headers:{"Content-Type":"application/json"},
+      body:JSON.stringify({systemInstruction:{parts:[{text:system}]},generationConfig:{responseMimeType:"application/json",temperature:0.1},contents})});
+    if(!res.ok)throw new Error("gemini "+res.status);
+    const d=await res.json();return d?.candidates?.[0]?.content?.parts?.map(p=>p.text||"").join("")||"";
+  }
+  async function callLLMAgent(userText){
     if(!aiCfg.key)return null;
     try{
-      const items=Array.isArray(stock)?stock:[];
-      const low=items.filter(it=>Number(it.par||0)>0&&Number(it.qty||0)<Number(it.par)).map(it=>`${it.name}:${it.qty}/${it.par}${it.unit||""}`).slice(0,25);
-      const savedNames=typeof getSaved==="function"?Object.keys(getSaved()||{}).slice(0,20):[];
-      const context=`คุณคือ AI Agent เต็มระบบของแอป Ss Kitchen Manager (ครัวร้อน) ตอบภาษาไทยกระชับและช่วยผู้ใช้ลงมือทำจริง\n`+
-        `ข้อมูลสด: สต็อก ${items.length} รายการ, ตัวอย่างชื่อ: ${items.slice(0,30).map(x=>x.name).join(", ")}\n`+
-        `หมวด: ${(cats||[]).map(c=>c.name).join(", ")}\n`+
-        `ของใกล้หมด(${low.length}): ${low.join(", ")||"ไม่มี"}\n`+
-        `สูตรที่บันทึก: ${savedNames.join(", ")||"ไม่มี"} | สูตรปัจจุบัน ratio=${typeof ratio==="number"?ratio:1}, แถว=${(rows||[]).length} | โหมดสต็อก: ${aiStockMode==="set"?"แทนที่ยอดใหม่ทั้งหมด (set_stock)":"บวกเพิ่มจากยอดเดิม (add_stock)"} | คำเรียกที่ผู้ใช้สอนไว้: ${JSON.stringify(aiBrain.aliases||{})} | ของที่ใช้บ่อย: ${Object.entries(aiBrain.itemFreq||{}).sort((a,b)=>b[1]-a[1]).slice(0,8).map(x=>x[0]).join(", ")||"-"}\n`+
-        `ตอบเป็น JSON รูปแบบเท่านั้น: {"reply":"ข้อความตอบภาษาไทย","actions":[...]}\n`+
-        `actions ที่รองรับ (ใส่เฉพาะเมื่อผู้ใช้สั่งให้ทำจริง):\n`+
-        `- {"op":"add_stock","name":"","qty":0,"unit":"กรัม","par":"","cat":""}\n`+
-        `- {"op":"set_stock","name":"","qty":0,"unit":"","cat":""}\n`+
-        `- {"op":"deduct_stock","name":"","qty":0}\n`+
-        `- {"op":"set_par","name":"","par":0}\n`+
-        `- {"op":"set_cat","name":"","cat":""}\n`+
-        `- {"op":"set_order","name":"","qty":0,"unit":""}\n`+
-        `- {"op":"auto_fill_orders"}\n`+
-        `- {"op":"delete_stock","name":""}\n`+
-        `- {"op":"recipe_ratio","ratio":2}\n`+
-        `- {"op":"recipe_add","name":"","orig":100}\n`+
-        `- {"op":"recipe_load","name":""}\n`+
-        `- {"op":"add_yield","name":"","raw":1000,"net":800,"note":""}\n`+
-        `- {"op":"excel_set_cell","cell":"A1","value":"=SUM(B2:B5)"}\n`+
-        `- {"op":"open_tab","tab":"home|recipe|stock|quick|yield|history|settings","sub":""}\n`+
-        `- {"op":"open_excel","kind":"stock|quick"}\n`+
-        `- {"op":"open_receipt"}\n`+
-        `- {"op":"export_stock"} | {"op":"export_backup"} | {"op":"toggle_clean"}`;
-      const url="https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key="+encodeURIComponent(aiCfg.key);
-      const res=await fetch(url,{
-        method:"POST",
-        headers:{"Content-Type":"application/json"},
-        body:JSON.stringify({
-          generationConfig:{responseMimeType:"application/json",temperature:0.2},
-          contents:[{role:"user",parts:[{text:context+"\n\nคำสั่งผู้ใช้: "+userText}]}]
-        })
-      });
-      if(!res.ok)return null;
-      const data=await res.json();
-      const raw=data?.candidates?.[0]?.content?.parts?.[0]?.text||"";
-      return JSON.parse(raw);
-    }catch(e){return null;}
+      const history=aiChat.filter(m=>(m.role==="user"||m.role==="bot")&&m.text&&!/^กำลัง/.test(m.text)).slice(-7,-1).map(m=>({role:m.role==="user"?"user":"assistant",text:String(m.text).slice(0,600)}));
+      const raw=await llmRequest(buildAgentSystem(),history,userText);
+      return parseJsonLoose(raw);
+    }catch(e){console.warn("LLM agent error",e);return null;}
+  }
+  async function runLLMStage(q){
+    if(!aiCfg.key)return false;
+    aiBusy=true;aiPush("bot","กำลังฟังและวิเคราะห์ให้ครับ...");
+    const plan=await callLLMAgent(q);
+    aiChat.pop();aiBusy=false;
+    if(!plan||typeof plan!=="object")return false;
+    if(plan.clarify&&plan.clarify.question){
+      const opts=(Array.isArray(plan.clarify.options)?plan.clarify.options:[]).slice(0,4).map(o=>({label:String(o.label||o.command||"").slice(0,40),type:"quick",q:String(o.command||o.label||"")}));
+      aiPush("bot",(plan.reply?plan.reply+"\n":"")+"❓ "+plan.clarify.question,opts);
+      return true;
+    }
+    const execMsgs=[],execActs=[];
+    if(Array.isArray(plan.actions)){
+      plan.actions.forEach(a=>{try{const r=executeStructuredAction(a);if(r){execMsgs.push(r.msg);if(r.act)execActs.push(r.act);if(r.acts)execActs.push(...r.acts);}}catch(e){execMsgs.push("⚠ ทำคำสั่งไม่สำเร็จ: "+(e&&e.message||e));}});
+    }
+    if(execMsgs.length&&aiUndoStack.length&&!execActs.some(a=>a.type==="undo"))execActs.unshift({label:"↶ ย้อนกลับ",type:"undo"});
+    const out=[plan.reply||"",...execMsgs].filter(Boolean).join("\n");
+    aiPush("bot",out||"รับทราบครับ",execActs);
+    return true;
   }
 
   window.aiSend=async function(){
@@ -6340,6 +6592,9 @@ try {
       aiPush("bot",`🧠 จำแล้วครับ! ต่อไปถ้าพูดว่า “${teachM[1].trim()}” ผมจะเข้าใจว่าเป็น “${teachM[2].trim()}” ทันที`,[{label:"📊 ดูความจำ AI",type:"quick",q:"วิเคราะห์การใช้งานทั้งระบบ"}]);
       return;
     }
+
+    // LLM-first when an API key is configured (flexible spoken-language understanding); falls back to local engine
+    if(aiCfg.key){const handled=await runLLMStage(q);if(handled)return;}
 
     // Beef Freezer <-> Warm transfer in natural Thai: "เบิกเสือ 500 มาตู้วอร์ม" / "ย้ายสันคอจากฟรีซไปวอร์ม 1000"
     let bfM=normQ.match(/(?:เบิก|ย้าย|เอา|ดึง)\s*([^\d]+?)\s*(\d+(?:\.\d+)?)?\s*(?:จาก\s*(?:ตู้)?ฟรีซ)?\s*(?:ไป|มา|เข้า|ลง)\s*(?:ตู้)?วอร์ม\s*(\d+(?:\.\d+)?)?/) ||
@@ -6406,7 +6661,7 @@ try {
     const acts=[];
     for(const cl of clauses){
       const r=parseOfflineClause(cl,ctx);
-      if(r){results.push(r.msg);if(r.act)acts.push(r.act);}
+      if(r){results.push(r.msg);if(r.act)acts.push(r.act);if(r.acts)acts.push(...r.acts);}
     }
     if(results.length){
       if(!acts.some(a=>a.type==="undo")&&aiUndoStack.length)acts.unshift({label:"↶ ย้อนกลับ",type:"undo"});
@@ -6420,27 +6675,12 @@ try {
     if(/สรุป\s*yield|ค่าเฉลี่ย\s*yield|ดู\s*yield|อัตราสูญเสีย/i.test(q)){const r=buildYieldSummaryReply();aiPush("bot",r.text,r.actions);return;}
     if(/ดูสูตร|รายการสูตร|มีสูตรอะไรบ้าง/i.test(q)){const r=buildRecipesListReply();aiPush("bot",r.text,r.actions);return;}
 
+    // 2b. Flexible local understanding (word-order free, Thai number words, unit conversion, alias-aware)
+    {const sp=smartParse(effectiveQ);if(sp){if(!sp.acts.some(a=>a.type==="undo")&&aiUndoStack.length)sp.acts.unshift({label:"↶ ย้อนกลับ",type:"undo"});aiPush("bot",sp.msg,sp.acts);return;}}
+
     // 3. Guide / navigation match (only when no Gemini key OR clearly asking for guide)
     const g=GUIDE.find(x=>x.re.test(q));
     if(g&&!aiCfg.key){aiPush("bot",g.text,g.actions);return;}
-
-    // 4. Full-system Gemini Agent mode (when API key is set)
-    if(aiCfg.key){
-      aiBusy=true;
-      aiPush("bot","กำลังวิเคราะห์และดำเนินการให้ครับ...");
-      const plan=await callGeminiAgent(q);
-      aiChat.pop();aiBusy=false;
-      if(plan&&typeof plan==="object"){
-        const execMsgs=[],execActs=[];
-        if(Array.isArray(plan.actions)){
-          plan.actions.forEach(a=>{const r=executeStructuredAction(a);if(r){execMsgs.push(r.msg);if(r.act)execActs.push(r.act);}});
-        }
-        if(execMsgs.length&&aiUndoStack.length&&!execActs.some(a=>a.type==="undo"))execActs.unshift({label:"↶ ย้อนกลับ",type:"undo"});
-        const out=[plan.reply||"",...execMsgs].filter(Boolean).join("\n");
-        aiPush("bot",out||"ดำเนินการแล้วครับ",execActs);
-        return;
-      }
-    }
 
     if(g){aiPush("bot",g.text,g.actions);return;}
 
@@ -6779,7 +7019,7 @@ try {
       sOpen+=op;sIn+=inc;sFz+=fz;sWm+=wm;sTot+=tot;sUse+=use;
       if(q && !(it.name||"").toLowerCase().includes(q))return;
       const low=(Number(it.par||0)>0 && tot<Number(it.par));
-      rowsHtml.push(`<tr class="${low?'bf-low':''}">
+      rowsHtml.push(`<tr class="${low?'bf-low':''}" data-bi="${i}">
         <td class="bf-idx">${i+1}</td>
         <td class="bf-name"><input type="text" value="${escB(it.name)}" onchange="beefEdit(${i},'name',this.value)"></td>
         <td><input type="number" step="any" value="${op||''}" placeholder="0" onchange="beefEdit(${i},'opening',this.value)"></td>
@@ -6797,9 +7037,9 @@ try {
     });
     tb.innerHTML=rowsHtml.length?rowsHtml.join(""):'<tr><td colspan="10" style="text-align:center;padding:16px;opacity:.7">ไม่พบรายการที่ค้นหา</td></tr>';
     tf.innerHTML=`<tr>
-      <td colspan="2" style="text-align:right">∑ รวมทั้งหมด (${(window.beefStock||[]).length} รายการ)</td>
+      <td></td><td style="text-align:right">∑ รวมทั้งหมด (${(window.beefStock||[]).length} รายการ)</td>
       <td>${fmtB(sOpen)}</td><td>${fmtB(sIn)}</td><td>${fmtB(sFz)}</td><td>${fmtB(sWm)}</td>
-      <td class="bf-tot">${fmtB(sTot)}</td><td>${fmtB(sUse)}</td><td colspan="2"></td>
+      <td class="bf-tot">${fmtB(sTot)}</td><td>${fmtB(sUse)}</td><td></td><td></td>
     </tr>`;
     const setT=(id,v)=>{const el=document.getElementById(id);if(el)el.textContent=v;};
     setT("bf-kpi-cnt",(window.beefStock||[]).length);
@@ -6813,6 +7053,8 @@ try {
     if(ll){
       ll.innerHTML=(window.beefLog||[]).length?window.beefLog.slice(0,40).map(x=>`<div class="beef-log-item"><span><b>${escB(x.name)}</b> · ${escB(x.label)} <b>${fmtB(x.qty)}</b> ${escB(x.unit||'')}${x.note?' ('+escB(x.note)+')':''}</span><span style="opacity:.65;white-space:nowrap">${escB(x.at)}</span></div>`).join(""):'<div style="font-size:12px;opacity:.65;padding:6px">ยังไม่มีประวัติการเบิกย้าย</div>';
     }
+    try{xtlApply("beef");}catch(e){}
+    try{applySheetCellStyles("beef");}catch(e){}
   };
 
   window.beefEdit=function(idx,field,val){
@@ -6832,7 +7074,8 @@ try {
     const removed=window.beefStock.splice(idx,1)[0];
     if(!removed)return;
     saveBeefStock();renderBeefStock();
-    if(typeof showUndoToast==="function")showUndoToast("ลบ “"+removed.name+"” แล้ว",()=>{window.beefStock.splice(idx,0,removed);saveBeefStock();renderBeefStock();});
+    try{lastDeletedRow={kind:"beef",index:idx,item:removed};}catch(e){}
+    if(typeof showUndoToast==="function")showUndoToast("ลบ “"+removed.name+"” แล้ว");
   };
 
   window.openBeefTransfer=function(idx,dir){
@@ -6877,6 +7120,8 @@ try {
     const it=window.beefStock[idx];
     if(!it||!(qty>0)){if(typeof toast==="function")toast("กรุณาระบุจำนวนมากกว่า 0 ครับ");return;}
     let label="";
+    if(dir==="f2w"&&qty>Number(it.freezer||0)){toast("ตู้ฟรีซมีเพียง "+fmtB(it.freezer||0)+" "+(it.unit||"")+" ไม่พอเบิก "+fmtB(qty));return;}
+    if(dir==="w2f"&&qty>Number(it.warm||0)){toast("ตู้วอร์มมีเพียง "+fmtB(it.warm||0)+" "+(it.unit||"")+" ไม่พอย้ายกลับ "+fmtB(qty));return;}
     if(dir==="f2w"){it.freezer=Math.max(0,Number(it.freezer||0)-qty);it.warm=Number(it.warm||0)+qty;label="ฟรีซ → วอร์ม";}
     else if(dir==="w2f"){it.warm=Math.max(0,Number(it.warm||0)-qty);it.freezer=Number(it.freezer||0)+qty;label="วอร์ม → ฟรีซ";}
     else if(dir==="in_fz"){it.freezer=Number(it.freezer||0)+qty;it.incoming=Number(it.incoming||0)+qty;label="รับเข้าตู้ฟรีซ";}
@@ -6888,6 +7133,7 @@ try {
   };
 
   window.beefRollDay=function(){
+    if(!confirm("ปิดยอดขึ้นวันใหม่? ยกยอด = คงเหลือรวมปัจจุบัน และล้างช่องของเข้า (ยอดใช้จะรีเซ็ตเป็น 0)"))return;
     (window.beefStock||[]).forEach(it=>{
       it.opening=Number(it.freezer||0)+Number(it.warm||0);
       it.incoming=0;
@@ -6897,6 +7143,7 @@ try {
   };
 
   window.resetBeefToTemplate=function(){
+    if(!confirm("โหลดรายการต้นฉบับใหม่? ข้อมูลในตารางสต็อกเนื้อปัจจุบันจะถูกแทนที่ทั้งหมด"))return;
     window.beefStock=JSON.parse(JSON.stringify(BEEF_SEED));
     saveBeefStock();renderBeefStock();
     if(typeof toast==="function")toast("โหลดรายการต้นฉบับราชเทวี ("+BEEF_SEED.length+" รายการ) เรียบร้อย");
@@ -6910,7 +7157,7 @@ try {
     });
     const text=lines.join("\n");
     const done=()=>{if(typeof toast==="function")toast("คัดลอกตารางสต็อกเนื้อวัวแล้ว วางใน Excel ได้เลย");};
-    if(navigator.clipboard?.writeText)navigator.clipboard.writeText(text).then(done,()=>done());
+    if(navigator.clipboard?.writeText)navigator.clipboard.writeText(text).then(done,()=>fallbackCopy(text,done));else fallbackCopy(text,done);
   };
 
   window.loadBeefIntoExcel=function(reuseExisting){
@@ -7195,6 +7442,1209 @@ try {
     setAutosaveChip("saved");
   },300);
 })();
+</script>
+<style>
+/* ===== XTL: Excel-style table layout tools ===== */
+.xtl-panel{display:none;width:100%;margin-top:6px;padding:8px 10px;background:var(--xl-cell-bg);border:1px solid var(--accent);border-radius:4px;font-size:12px;color:var(--text)}
+.xtl-panel.on{display:block}
+.xtl-sec{font-weight:800;margin:10px 0 4px;color:var(--xl-active);display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.xtl-sec:first-child{margin-top:0}
+.xtl-sec small{font-weight:500;color:var(--muted);font-size:10.5px}
+.xtl-colrow{display:flex;align-items:center;gap:4px;padding:4px 0;border-bottom:1px dashed var(--xl-border)}
+.xtl-colrow label{display:flex;align-items:center;gap:6px;flex:1;min-width:0;cursor:pointer}
+.xtl-colrow label input{width:auto!important;margin:0;padding:0!important;flex:none}
+.xtl-colrow .nm{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.xtl-colrow .tag{font-size:9.5px;padding:1px 5px;border-radius:8px;background:var(--xl-active-soft);color:var(--xl-active)}
+.xtl-colrow.off .nm{opacity:.45;text-decoration:line-through}
+.xtl-b{border:1px solid var(--xl-border);background:var(--xl-cell-bg);color:var(--text);font-size:12px;font-weight:700;min-width:28px;height:28px;padding:0 7px;border-radius:3px;cursor:pointer;line-height:1}
+.xtl-b:hover{background:var(--xl-active-soft);border-color:var(--accent2)}
+.xtl-b.danger{color:var(--xl-danger-text)}
+.xtl-b.on{background:var(--accent);color:#fff;border-color:var(--accent)}
+.xtl-b.wide{padding:0 10px}
+.xtl-row{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin:4px 0}
+.xtl-row label{display:flex;align-items:center;gap:4px;font-size:11.5px;font-weight:600}
+.xtl-panel select,.xtl-panel input[type=text]{width:auto!important;min-width:70px;padding:4px 6px!important;font-size:12px!important;border-radius:3px!important;background:var(--xl-cell-bg)!important;color:var(--text)!important;border:1px solid var(--xl-border)!important;margin:0!important;height:28px}
+.xtl-panel input.xtl-newname{flex:1;min-width:120px!important}
+.xtl-hint{font-size:10.5px;color:var(--muted);margin:2px 0}
+[data-xtl-h]{position:relative}
+.xtl-rs{position:absolute;top:0;right:-6px;width:14px;height:100%;cursor:col-resize;touch-action:none;z-index:9;user-select:none}
+.xtl-rs::after{content:"";position:absolute;left:6px;top:18%;height:64%;width:3px;border-radius:2px;background:var(--accent);opacity:.35}
+.xtl-rs:hover::after,.xtl-rs.drag::after{opacity:1}
+.xtl-xc{display:flex;align-items:stretch;min-width:0;border-right:1px solid var(--xl-border)}
+.xtl-xc input{width:100%;min-width:0;box-sizing:border-box}
+.xtl-xc input[type=checkbox]{width:20px;height:20px;margin:auto}
+.xtl-xh{display:flex;align-items:center;justify-content:center;text-align:center;font-weight:700;padding:7px 6px;border-right:1px solid var(--xl-border)}
+.xtl-xs{display:flex;align-items:center;justify-content:flex-end;padding:0 8px;font-weight:800;border-right:1px solid var(--xl-border)}
+td.xtl-xc{display:table-cell;padding:0}
+td.xtl-xc input{border:0;background:transparent;color:inherit;font:inherit;padding:3px 4px;text-align:left}
+th.xtl-xh{display:table-cell;background:var(--xl-head-bg,#f6ebe2)}
+td.xtl-xs{display:table-cell;text-align:right;font-weight:800}
+[data-xtl-zebra="off"] .recipe-row-wrap,[data-xtl-zebra="off"] .stock-row-wrap,[data-xtl-zebra="off"] .quick-row,[data-xtl-zebra="off"] tbody tr{background:var(--xl-cell-bg)!important}
+[data-xtl-lines="off"] :is(.heads,.nums,.srow,.quick-head,.quick-row,.xl-recipe-footer)>*,
+[data-xtl-lines="off"] :is(.nums,.srow,.quick-row) input,
+[data-xtl-lines="off"] .beef-table :is(th,td){border-color:transparent!important}
+[data-xtl-lines="strong"] :is(.heads,.nums,.srow,.quick-head,.quick-row,.xl-recipe-footer)>*,
+[data-xtl-lines="strong"] :is(.nums,.srow,.quick-row) input,
+[data-xtl-lines="strong"] .beef-table :is(th,td){border-color:var(--xl-border-strong,#b7957b)!important}
+[data-xtl-freeze="1"] :is(.recipe-scroll,.field-scroll,.beef-table-wrap){max-height:62vh;overflow:auto!important}
+[data-xtl-freeze="1"] :is(.heads,.srow.shead,.quick-head){position:sticky;top:0;z-index:8}
+[data-xtl-freeze="1"] .beef-table th{position:sticky;top:0;z-index:8}
+body.ss-clean-mode .xtl-panel{display:none!important}
+.xct-bar + .beef-table-wrap{margin-top:0!important;border-top-left-radius:0!important;border-top-right-radius:0!important}
+.yw-field.xtl-hidden{display:none!important}
+
+</style>
+<script>
+/* ===== XTL: Excel-style table layout engine (column width/order/visibility, custom columns, row height, freeze, sort) ===== */
+(function(){
+"use strict";
+const LKEY="ss_table_layout_v1";
+let L={};
+try{L=JSON.parse(localStorage.getItem(LKEY)||"{}")||{};}catch(e){L={};}
+if(!L||typeof L!=="object"||Array.isArray(L))L={};
+const saveL=()=>{try{localStorage.setItem(LKEY,JSON.stringify(L));}catch(e){}};
+const el$=id=>document.getElementById(id);
+const esc=s=>String(s==null?"":s).replace(/&/g,"&amp;").replace(/"/g,"&quot;").replace(/</g,"&lt;");
+const tst=m=>{try{toast(m);}catch(e){}};
+const cfg=sh=>L[sh]||(L[sh]={});
+const nn=v=>{const x=parseFloat(v);return isNaN(x)?NaN:x;};
+const fmtN=n=>String(Math.round(n*100)/100);
+const mkId=()=>"c"+Date.now().toString(36)+Math.random().toString(36).slice(2,5);
+
+const DEF={
+  recipe:{kind:"grid",title:"ตารางปรับสูตร",
+    sel:{head:"#pg-recipe .recipe-scroll .heads",body:"#pg-recipe #list .nums",foot:"#pg-recipe .xl-recipe-footer"},
+    scope:()=>el$("pg-recipe"),
+    list:()=>(typeof rows!=="undefined"&&Array.isArray(rows))?rows:[],
+    idx:r=>Number(r.dataset.index),
+    renderFn:()=>{render();},
+    touch:()=>{dirty=true;},
+    afterSort:()=>{dirty=true;render();},
+    cols:[
+      {k:"rn",t:"#",w:"34px",min:34},
+      {k:"name",t:"ชื่อวัตถุดิบ",w:"minmax(150px,1.8fr)",min:150,type:"text",get:r=>r.name},
+      {k:"orig",t:"สูตรเดิม (g)",w:"minmax(96px,.9fr)",min:96,type:"num",get:r=>r.orig===""||r.orig==null?NaN:nn(r.orig)},
+      {k:"new",t:"สูตรปรับ (g)",w:"minmax(96px,.9fr)",min:96,type:"num",get:r=>r.orig===""||r.orig==null?NaN:nn(r.orig)*((typeof ratio==="number"&&ratio>0)?ratio:1)},
+      {k:"issue",t:"เบิกก่อนแต่ง (g)",w:"minmax(90px,.75fr)",min:90,type:"num",get:r=>r.issueOrig===""||r.issueOrig==null?NaN:nn(r.issueOrig)},
+      {k:"act",t:"⋯",w:"38px",min:38}
+    ]},
+  stock:{kind:"grid",title:"ตารางสต็อก",
+    sel:{head:"#pg-stock .field-scroll .srow.shead",body:"#pg-stock #stlist .srow",foot:""},
+    scope:()=>document.querySelector('#pg-stock .xl-sheet-pane[data-sheet="balance"]'),
+    list:()=>(typeof stock!=="undefined"&&Array.isArray(stock))?stock:[],
+    idx:r=>Number(r.dataset.idx),
+    renderFn:()=>{renderStock();},
+    touch:()=>{saveStock(true);},
+    afterSort:()=>{saveStock(true);renderStock();},
+    cols:[
+      {k:"rn",t:"#",w:"34px",min:34},
+      {k:"name",t:"วัตถุดิบ",w:"minmax(140px,1.8fr)",min:140,type:"text",get:r=>r.name},
+      {k:"qty",t:"คงเหลือ",w:"minmax(76px,.8fr)",min:76,type:"num",get:r=>r.qty===""||r.qty==null?NaN:nn(r.qty)},
+      {k:"par",t:"ขั้นต่ำ",w:"minmax(76px,.8fr)",min:76,type:"num",get:r=>r.par===""||r.par==null?NaN:nn(r.par)},
+      {k:"unit",t:"หน่วย",w:"minmax(72px,.7fr)",min:72,type:"text",get:r=>r.unit},
+      {k:"status",t:"สถานะ",w:"68px",min:68,type:"num",get:r=>{try{return isLow(r)?0:1;}catch(e){return 1;}}},
+      {k:"act",t:"⋯",w:"38px",min:38}
+    ]},
+  quick:{kind:"grid",title:"ตารางสั่งซื้อ",
+    sel:{head:"#pg-quick .quick-head",body:"#pg-quick #quicklist .quick-row",foot:""},
+    scope:()=>el$("pg-quick"),
+    list:()=>(typeof stock!=="undefined"&&Array.isArray(stock))?stock:[],
+    idx:r=>Number(r.dataset.idx),
+    renderFn:()=>{renderStock();},
+    touch:()=>{saveStock(true);},
+    afterSort:()=>{saveStock(true);renderStock();},
+    cols:[
+      {k:"rn",t:"#",w:"34px",min:34},
+      {k:"grip",t:"☰",w:"28px",min:28},
+      {k:"name",t:"รายการ",w:"minmax(140px,1.8fr)",min:140,type:"text",get:r=>r.name},
+      {k:"qty",t:"คงเหลือ",w:"74px",min:74,type:"num",get:r=>r.qty===""||r.qty==null?NaN:nn(r.qty)},
+      {k:"par",t:"ขั้นต่ำ",w:"74px",min:74,type:"num",get:r=>r.par===""||r.par==null?NaN:nn(r.par)},
+      {k:"order",t:"สั่งเพิ่ม",w:"96px",min:96,type:"num",get:r=>r.orderQty===""||r.orderQty==null?NaN:nn(r.orderQty)},
+      {k:"unit",t:"หน่วย",w:"64px",min:64,type:"text",get:r=>r.unit},
+      {k:"check",t:"ตรวจแล้ว",w:"86px",min:86,type:"num",get:r=>r.checked?1:0}
+    ]},
+  beef:{kind:"table",title:"ตารางสต็อกเนื้อ",
+    sel:{table:"#beef-table",head:"#beef-table thead tr",body:"#beef-table tbody tr[data-bi]",foot:"#beef-table tfoot tr"},
+    scope:()=>document.querySelector('#pg-stock .xl-sheet-pane[data-sheet="beef"]'),
+    list:()=>Array.isArray(window.beefStock)?window.beefStock:[],
+    idx:r=>Number(r.dataset.bi),
+    renderFn:()=>{window.renderBeefStock();},
+    touch:()=>{try{window.saveBeefStock();}catch(e){}},
+    afterSort:()=>{window.saveBeefStock();window.renderBeefStock();},
+    cols:[
+      {k:"idx",t:"#",min:34},
+      {k:"name",t:"รายการ",min:128,type:"text",get:r=>r.name},
+      {k:"opening",t:"ยกยอด",min:70,type:"num",get:r=>nn(r.opening)},
+      {k:"incoming",t:"ของเข้า",min:70,type:"num",get:r=>nn(r.incoming)},
+      {k:"fz",t:"ตู้ฟรีซ (ตู้1)",min:84,type:"num",get:r=>nn(r.freezer)},
+      {k:"wm",t:"ตู้วอร์ม",min:76,type:"num",get:r=>nn(r.warm)},
+      {k:"tot",t:"รวมคงเหลือ",min:84,type:"num",get:r=>(nn(r.freezer)||0)+(nn(r.warm)||0)},
+      {k:"use",t:"ยอดใช้",min:76,type:"num",get:r=>((nn(r.opening)||0)+(nn(r.incoming)||0))-((nn(r.freezer)||0)+(nn(r.warm)||0))},
+      {k:"unit",t:"หน่วย",min:60,type:"text",get:r=>r.unit},
+      {k:"act",t:"จัดการ",min:96}
+    ]},
+  yield:{kind:"form",title:"แบบฟอร์ม Yield",
+    scope:()=>el$("pg-yield"),
+    sel:{box:"#pg-yield .yw-grid"}}
+};
+
+/* ---------- column model ---------- */
+function allCols(sh){
+  const d=DEF[sh],c=cfg(sh);
+  const base=d.cols.map(x=>Object.assign({base:true},x));
+  const ex=(c.extra||[]).map(x=>({k:"x_"+x.id,t:x.label,w:"minmax(110px,1fr)",min:110,extra:x,type:x.type==="num"?"num":"text",
+    get:it=>{const v=(it&&it.x||{})[x.id];return x.type==="num"?(v===""||v==null?NaN:nn(v)):x.type==="check"?(v?1:0):v;}}));
+  const list=base.concat(ex),byK=new Map(list.map(x=>[x.k,x])),out=[];
+  (Array.isArray(c.order)?c.order:[]).forEach(k=>{if(byK.has(k)){out.push(byK.get(k));byK.delete(k);}});
+  list.forEach(x=>{if(byK.has(x.k))out.push(x);});
+  return out;
+}
+const labelOf=(sh,col)=>((cfg(sh).label||{})[col.k])||col.t;
+const baseCols=sh=>DEF[sh].cols;
+const rowsOf=(sh,which)=>{const d=DEF[sh],s=d.sel[which];return s?[...document.querySelectorAll(s)]:[];};
+
+/* ---------- CSS generation ---------- */
+const styleEl=(()=>{let s=el$("xtl-css");if(!s){s=document.createElement("style");s.id="xtl-css";document.head.appendChild(s);}return s;})();
+const frzEl=(()=>{let s=el$("xtl-frz");if(!s){s=document.createElement("style");s.id="xtl-frz";document.head.appendChild(s);}return s;})();
+
+function cssFor(sh){
+  const d=DEF[sh],c=cfg(sh);
+  if(d.kind==="form")return "";
+  const cols=allCols(sh),W=c.w||{},H=c.hide||{},vis=cols.filter(x=>!H[x.k]);
+  const mw=x=>W[x.k]?W[x.k]:x.min;
+  const minW=vis.reduce((a,x)=>a+mw(x),0);
+  const custom=Object.keys(W).length||Object.keys(H).length||(Array.isArray(c.order)&&c.order.length)||(c.extra&&c.extra.length);
+  let out="";
+  if(d.kind==="grid"){
+    const S=["head","body","foot"].map(k=>d.sel[k]).filter(Boolean);
+    if(custom){
+      out+=S.join(",")+"{grid-template-columns:"+vis.map(x=>W[x.k]?W[x.k]+"px":x.w).join(" ")+"!important;min-width:"+minW+"px!important}\n";
+      cols.forEach((x,i)=>{
+        out+=S.map(s=>s+">[data-xk=\""+x.k+"\"]").join(",")+"{order:"+i+(H[x.k]?";display:none!important":"")+"}\n";
+      });
+    }
+    if(c.rowH){
+      out+=d.sel.body+"{min-height:"+c.rowH+"px!important}\n";
+      out+=d.sel.body+" input,"+d.sel.body+" .stock-balance,"+d.sel.body+" .xl-qcell,"+d.sel.body+" .qn,"+d.sel.body+" .xl-status-cell{min-height:"+Math.max(18,c.rowH-2)+"px}\n";
+    }
+    if(c.fs){
+      out+=d.sel.body+" input,"+d.sel.body+" .stock-balance,"+d.sel.body+" .qn,"+d.sel.body+" .xl-qcell,"+d.sel.body+" .xl-status-cell,"+d.sel.head+">*{font-size:"+c.fs+"px!important}\n";
+    }
+  }else{
+    const T=d.sel.table,anyW=Object.keys(W).length;
+    out+=T+"{min-width:"+minW+"px!important"+(anyW?";table-layout:fixed;width:"+minW+"px":"")+"}\n";
+    cols.forEach(x=>{
+      let r="";
+      if(H[x.k])r="display:none!important;";
+      else if(W[x.k])r="width:"+W[x.k]+"px;min-width:"+W[x.k]+"px;max-width:"+W[x.k]+"px;";
+      if(r)out+=T+" [data-xk=\""+x.k+"\"]{"+r+"}\n";
+    });
+    if(anyW)out+=T+" input{min-width:0!important}\n";
+    if(c.rowH)out+=T+" td{height:"+c.rowH+"px}\n";
+    if(c.fs)out+=T+" td,"+T+" th,"+T+" input{font-size:"+c.fs+"px!important}\n";
+  }
+  return out;
+}
+function emit(){styleEl.textContent=Object.keys(DEF).map(cssFor).join("");}
+
+function refreshFreeze(){
+  let css="";
+  Object.keys(DEF).forEach(sh=>{
+    const d=DEF[sh],c=cfg(sh),n=Number(c.frz)||0;
+    if(!n||d.kind==="form")return;
+    const H=c.hide||{},vis=allCols(sh).filter(x=>!H[x.k]).slice(0,n),W=c.w||{};
+    const hr=rowsOf(sh,"head")[0];
+    let left=0;
+    vis.forEach(col=>{
+      const cell=hr&&hr.querySelector('[data-xk="'+col.k+'"]');
+      let w=cell?cell.getBoundingClientRect().width:0;
+      if(!w)w=W[col.k]||col.min;
+      const pre=d.kind==="table"?d.sel.table+" ":"";
+      const sel=d.kind==="table"
+        ?pre+'[data-xk="'+col.k+'"]'
+        :["head","body","foot"].map(k=>d.sel[k]).filter(Boolean).map(s=>s+'>[data-xk="'+col.k+'"]').join(",");
+      css+=sel+"{position:sticky!important;left:"+left+"px;z-index:6;background:var(--xl-cell-bg,#fff)}\n";
+      const hsel=d.kind==="table"?pre+'thead [data-xk="'+col.k+'"]':d.sel.head+'>[data-xk="'+col.k+'"]';
+      css+=hsel+"{background:var(--xl-head-bg,#f6ebe2)!important;z-index:9}\n";
+      left+=w;
+    });
+  });
+  frzEl.textContent=css;
+}
+
+/* ---------- tagging, extras, header decoration ---------- */
+function tagRow(row,sh){
+  if(row.dataset.xtl==="1")return true;
+  const base=baseCols(sh);
+  const kids=[...row.children].filter(e=>!e.classList.contains("xtl-x"));
+  if(kids.length!==base.length)return false;
+  kids.forEach((e,i)=>{e.dataset.xk=base[i].k;});
+  row.dataset.xtl="1";
+  return true;
+}
+function cellTag(sh){return DEF[sh].kind==="table"?null:"div";}
+function buildExtraBody(sh,col,it,i,isTable){
+  const x=col.extra,v=(it&&it.x||{})[x.id];
+  const e=document.createElement(isTable?"td":"div");
+  e.className="xtl-x xtl-xc";e.dataset.xk=col.k;
+  if(x.type==="check")e.innerHTML='<input type="checkbox" aria-label="'+esc(x.label)+'" '+(v?"checked":"")+' onchange="xtl.cell(\''+sh+'\','+i+',\''+x.id+'\',this.checked)">';
+  else e.innerHTML='<input type="'+(x.type==="num"?"number":x.type==="date"?"date":"text")+'" '+(x.type==="num"?'inputmode="decimal" step="any" ':"")+'aria-label="'+esc(x.label)+'" value="'+esc(v==null?"":v)+'" oninput="xtl.cell(\''+sh+'\','+i+',\''+x.id+'\',this.value)" onclick="event.stopPropagation()">';
+  return e;
+}
+function buildExtraHead(sh,col,isTable){
+  const e=document.createElement(isTable?"th":"div");
+  e.className="xtl-x xtl-xh";e.dataset.xk=col.k;e.textContent=col.t;return e;
+}
+function buildExtraFoot(sh,col,isTable){
+  const e=document.createElement(isTable?"td":"div");
+  e.className="xtl-x xtl-xs";e.dataset.xk=col.k;
+  if(col.type==="num")e.dataset.xsum=col.extra.id;
+  return e;
+}
+function updateSums(sh){
+  const d=DEF[sh],list=d.list();
+  document.querySelectorAll(d.sel.foot||"#none").forEach(f=>{
+    f.querySelectorAll("[data-xsum]").forEach(c=>{
+      const id=c.dataset.xsum;let s=0,n=0;
+      list.forEach(it=>{const v=nn((it.x||{})[id]);if(!isNaN(v)){s+=v;n++;}});
+      c.textContent=n?fmtN(s):"";
+    });
+  });
+}
+function refreshExtras(sh){
+  const d=DEF[sh],isT=d.kind==="table";
+  const ex=allCols(sh).filter(x=>x.extra);
+  const list=d.list();
+  ["head","body","foot"].forEach(which=>{
+    rowsOf(sh,which).forEach(row=>{
+      row.querySelectorAll(":scope > .xtl-x").forEach(e=>e.remove());
+      if(!tagRow(row,sh))return;
+      const i=which==="body"?d.idx(row):-1;
+      ex.forEach(col=>{
+        if(which==="head")row.appendChild(buildExtraHead(sh,col,isT));
+        else if(which==="body")row.appendChild(buildExtraBody(sh,col,list[i],i,isT));
+        else row.appendChild(buildExtraFoot(sh,col,isT));
+      });
+    });
+  });
+  updateSums(sh);
+}
+function reorderTable(sh){
+  const d=DEF[sh];if(d.kind!=="table")return;
+  const cols=allCols(sh);
+  ["head","body","foot"].forEach(which=>{
+    rowsOf(sh,which).forEach(row=>{
+      if(row.dataset.xtl!=="1")return;
+      cols.forEach(col=>{const c=row.querySelector(':scope > [data-xk="'+col.k+'"]');if(c)row.appendChild(c);});
+    });
+  });
+}
+function decorate(sh){
+  const d=DEF[sh],isT=d.kind==="table",cols=allCols(sh),c=cfg(sh);
+  rowsOf(sh,"head").forEach(h=>{
+    if(h.dataset.xtl!=="1")return;
+    [...h.children].forEach(cell=>{
+      const k=cell.dataset.xk;if(!k)return;
+      const col=cols.find(x=>x.k===k);if(!col)return;
+      if(col.base&&cell.dataset.t0==null)cell.dataset.t0=cell.textContent;
+      const lab=(c.label||{})[k];
+      cell.textContent=lab||(col.base?cell.dataset.t0:col.t);
+      cell.setAttribute("data-xtl-h","");
+      const rs=document.createElement("i");rs.className="xtl-rs";rs.dataset.sh=sh;rs.dataset.k=k;rs.title="ลากเพื่อปรับความกว้าง · แตะสองครั้งเพื่อคืนค่า";
+      cell.appendChild(rs);
+    });
+  });
+}
+function applyScope(sh){
+  const d=DEF[sh],c=cfg(sh),sc=d.scope&&d.scope();if(!sc)return;
+  const set=(a,v)=>{if(v)sc.setAttribute(a,v);else sc.removeAttribute(a);};
+  set("data-xtl-lines",c.lines||"");
+  set("data-xtl-zebra",c.zebra===false?"off":"");
+  set("data-xtl-freeze",c.freeze?"1":"");
+}
+function formFields(){
+  const box=document.querySelector(DEF.yield.sel.box);
+  return box?[...box.querySelectorAll(":scope > .yw-field")]:[];
+}
+const fkey=f=>{const i=f.querySelector("input,textarea,select");return i&&i.id?i.id.replace(/^yw-/,""):"";};
+function applyForm(){
+  const c=cfg("yield"),fields=formFields();
+  const keys=fields.map(fkey);
+  let order=(Array.isArray(c.order)?c.order.filter(k=>keys.includes(k)):[]);
+  keys.forEach(k=>{if(!order.includes(k))order.push(k);});
+  fields.forEach(f=>{
+    const k=fkey(f);if(!k)return;
+    const lb=f.querySelector("label");
+    if(lb&&lb.dataset.t0==null)lb.dataset.t0=lb.textContent;
+    if(f.dataset.f0==null)f.dataset.f0=f.classList.contains("full")?"1":"0";
+    f.style.order=String(order.indexOf(k));
+    f.classList.toggle("xtl-hidden",!!(c.hide||{})[k]);
+    const sp=(c.span||{})[k];
+    f.classList.toggle("full",sp?sp==="full":f.dataset.f0==="1");
+    if(lb)lb.textContent=((c.label||{})[k])||lb.dataset.t0;
+  });
+  applyScope("yield");
+}
+function apply(sh){
+  const d=DEF[sh];if(!d)return;
+  if(d.kind==="form"){applyForm();return;}
+  ["head","body","foot"].forEach(w=>rowsOf(sh,w).forEach(r=>tagRow(r,sh)));
+  refreshExtras(sh);
+  reorderTable(sh);
+  decorate(sh);
+  applyScope(sh);
+  emit();
+  requestAnimationFrame(refreshFreeze);
+}
+function applyAll(){Object.keys(DEF).forEach(sh=>{try{apply(sh);}catch(e){}});}
+
+/* ---------- panel ---------- */
+const OPT_H=[["","ปกติ"],["26","เตี้ย"],["34","กลาง"],["44","สูง"],["56","สูงมาก"],["72","ใหญ่พิเศษ"]];
+const OPT_F=[["","ปกติ"],["11","11"],["12","12"],["13","13"],["14","14"],["16","16"],["18","18"],["20","20"]];
+const opt=(arr,cur)=>arr.map(([v,t])=>'<option value="'+v+'"'+(String(cur||"")===v?" selected":"")+">"+t+"</option>").join("");
+function formPanel(){
+  const c=cfg("yield"),fields=formFields();
+  const keys=fields.map(fkey).filter(Boolean);
+  let order=(Array.isArray(c.order)?c.order.filter(k=>keys.includes(k)):[]);
+  keys.forEach(k=>{if(!order.includes(k))order.push(k);});
+  const byK={};fields.forEach(f=>{byK[fkey(f)]=f;});
+  let h='<div class="xtl-sec">ช่องกรอกข้อมูล <small>ติ๊ก = แสดง · ◀ ▶ ย้ายลำดับ · เต็ม/ครึ่ง = ความกว้างช่อง · ✎ เปลี่ยนชื่อช่อง</small></div>';
+  order.forEach((k,i)=>{
+    const f=byK[k],lb=f.querySelector("label"),name=((c.label||{})[k])||(lb&&lb.dataset.t0)||k;
+    const hid=!!(c.hide||{})[k],full=f.classList.contains("full");
+    h+='<div class="xtl-colrow'+(hid?" off":"")+'"><label><input type="checkbox" '+(hid?"":"checked")+' onchange="xtl.hide(\'yield\',\''+k+'\',!this.checked)"><span class="nm">'+esc(name)+'</span></label>'
+      +'<button type="button" class="xtl-b" '+(i===0?"disabled":"")+' onclick="xtl.move(\'yield\',\''+k+'\',-1)">◀</button>'
+      +'<button type="button" class="xtl-b" '+(i===order.length-1?"disabled":"")+' onclick="xtl.move(\'yield\',\''+k+'\',1)">▶</button>'
+      +'<button type="button" class="xtl-b wide" onclick="xtl.span(\'yield\',\''+k+'\')">'+(full?"เต็ม":"ครึ่ง")+'</button>'
+      +'<button type="button" class="xtl-b" onclick="xtl.rename(\'yield\',\''+k+'\')">✎</button></div>';
+  });
+  h+='<div class="xtl-hint">ช่องที่จำเป็นต่อการบันทึก (วัตถุดิบ และน้ำหนักซื้อ) ควรแสดงไว้ · ซ่อนช่องไม่ได้ลบข้อมูล</div>';
+  h+='<div class="xtl-row"><button type="button" class="xtl-b danger wide" onclick="xtl.reset(\'yield\')">↺ รีเซ็ตรูปแบบ</button></div>';
+  return h;
+}
+function panelHtml(sh){
+  const d=DEF[sh];if(d.kind==="form")return formPanel();
+  const c=cfg(sh),cols=allCols(sh),H=c.hide||{};
+  let h='<div class="xtl-sec">คอลัมน์ <small>ติ๊ก = แสดง · ◀ ▶ ย้าย · − + ความกว้าง · ✎ เปลี่ยนชื่อหัว · ลากขอบหัวตารางเพื่อปรับความกว้างได้ด้วย</small></div>';
+  cols.forEach((col,i)=>{
+    const hid=!!H[col.k];
+    h+='<div class="xtl-colrow'+(hid?" off":"")+'"><label><input type="checkbox" '+(hid?"":"checked")+' onchange="xtl.hide(\''+sh+'\',\''+col.k+'\',!this.checked)"><span class="nm">'+esc(labelOf(sh,col))+'</span>'+(col.extra?'<span class="tag">เพิ่มเอง</span>':"")+'</label>'
+      +'<button type="button" class="xtl-b" '+(i===0?"disabled":"")+' onclick="xtl.move(\''+sh+'\',\''+col.k+'\',-1)">◀</button>'
+      +'<button type="button" class="xtl-b" '+(i===cols.length-1?"disabled":"")+' onclick="xtl.move(\''+sh+'\',\''+col.k+'\',1)">▶</button>'
+      +'<button type="button" class="xtl-b" onclick="xtl.width(\''+sh+'\',\''+col.k+'\',-14)">−</button>'
+      +'<button type="button" class="xtl-b" onclick="xtl.width(\''+sh+'\',\''+col.k+'\',14)">+</button>'
+      +'<button type="button" class="xtl-b" onclick="xtl.rename(\''+sh+'\',\''+col.k+'\')">✎</button>'
+      +(col.extra?'<button type="button" class="xtl-b danger" title="ลบคอลัมน์นี้" onclick="xtl.delCol(\''+sh+'\',\''+col.extra.id+'\')">🗑</button>':"")+'</div>';
+  });
+  h+='<div class="xtl-sec">เพิ่มคอลัมน์ของคุณเอง</div><div class="xtl-row"><input id="xtl-nn-'+sh+'" class="xtl-newname" type="text" placeholder="ชื่อคอลัมน์ เช่น หมายเหตุ / ซัพพลายเออร์ / ราคา" onkeydown="if(event.key===\'Enter\'){event.preventDefault();xtl.addCol(\''+sh+'\')}">'
+    +'<select id="xtl-nt-'+sh+'"><option value="text">ข้อความ</option><option value="num">ตัวเลข (มีผลรวม)</option><option value="date">วันที่</option><option value="check">ติ๊กถูก</option></select>'
+    +'<button type="button" class="xtl-b wide" onclick="xtl.addCol(\''+sh+'\')">+ เพิ่มคอลัมน์</button></div>';
+  h+='<div class="xtl-sec">แถว · ตัวอักษร · เส้นตาราง</div><div class="xtl-row">'
+    +'<label>ความสูงแถว<select onchange="xtl.set(\''+sh+'\',\'rowH\',this.value)">'+opt(OPT_H,c.rowH)+'</select></label>'
+    +'<label>ขนาดอักษร<select onchange="xtl.set(\''+sh+'\',\'fs\',this.value)">'+opt(OPT_F,c.fs)+'</select></label>'
+    +'<label>เส้นตาราง<select onchange="xtl.set(\''+sh+'\',\'lines\',this.value)">'+opt([["","ปกติ"],["strong","เข้ม"],["off","ซ่อน"]],c.lines)+'</select></label>'
+    +'<label>ตรึงคอลัมน์ซ้าย<select onchange="xtl.set(\''+sh+'\',\'frz\',this.value)">'+opt([["","ไม่ตรึง"],["1","1 คอลัมน์"],["2","2 คอลัมน์"],["3","3 คอลัมน์"]],c.frz)+'</select></label></div>'
+    +'<div class="xtl-row"><button type="button" class="xtl-b wide'+(c.zebra===false?"":" on")+'" onclick="xtl.set(\''+sh+'\',\'zebra\',\''+(c.zebra===false?"1":"0")+'\')">สีสลับแถว</button>'
+    +'<button type="button" class="xtl-b wide'+(c.freeze?" on":"")+'" onclick="xtl.set(\''+sh+'\',\'freeze\',\''+(c.freeze?"":"1")+'\')">ตรึงแถวหัวตาราง</button></div>';
+  const sortable=cols.filter(x=>x.get);
+  h+='<div class="xtl-sec">เรียงข้อมูลในตาราง <small>จัดลำดับแถวจริง บันทึกเก็บไว้</small></div><div class="xtl-row"><select id="xtl-sk-'+sh+'">'+sortable.map(x=>'<option value="'+x.k+'">'+esc(labelOf(sh,x))+"</option>").join("")+'</select>'
+    +'<button type="button" class="xtl-b wide" onclick="xtl.sort(\''+sh+'\',document.getElementById(\'xtl-sk-'+sh+'\').value,\'asc\')">A→Z / น้อย→มาก</button>'
+    +'<button type="button" class="xtl-b wide" onclick="xtl.sort(\''+sh+'\',document.getElementById(\'xtl-sk-'+sh+'\').value,\'desc\')">Z→A / มาก→น้อย</button></div>';
+  h+='<div class="xtl-row"><button type="button" class="xtl-b danger wide" onclick="xtl.reset(\''+sh+'\')">↺ รีเซ็ตรูปแบบตาราง</button><span class="xtl-hint">รีเซ็ตเฉพาะหน้าตา — ข้อมูลและคอลัมน์ที่เพิ่มเองไม่ถูกลบ</span></div>';
+  return h;
+}
+function panelEl(sh){return el$("xtl-panel-"+sh);}
+function refreshPanel(sh){const p=panelEl(sh);if(p&&p.classList.contains("on"))p.innerHTML=panelHtml(sh);}
+
+/* ---------- public API ---------- */
+function after(sh){saveL();apply(sh);refreshPanel(sh);}
+const API={
+  toggle(sh,force){
+    const p=panelEl(sh);if(!p)return;
+    const on=force===undefined?!p.classList.contains("on"):force;
+    p.classList.toggle("on",on);
+    if(on)p.innerHTML=panelHtml(sh);
+    document.querySelectorAll('[data-xtl-btn="'+sh+'"]').forEach(b=>b.classList.toggle("on",on));
+  },
+  hide(sh,k,hide){
+    const c=cfg(sh);c.hide=c.hide||{};
+    if(hide){
+      const vis=(DEF[sh].kind==="form"?formFields().map(fkey):allCols(sh).map(x=>x.k)).filter(x=>!c.hide[x]);
+      if(vis.length<=1){tst("ต้องเหลืออย่างน้อย 1 คอลัมน์");refreshPanel(sh);return;}
+      c.hide[k]=true;
+    }else delete c.hide[k];
+    after(sh);
+  },
+  move(sh,k,dir){
+    const c=cfg(sh);
+    let keys=DEF[sh].kind==="form"?formFields().map(fkey).filter(Boolean):allCols(sh).map(x=>x.k);
+    const ord=(Array.isArray(c.order)?c.order.filter(x=>keys.includes(x)):[]);
+    keys.forEach(x=>{if(!ord.includes(x))ord.push(x);});
+    const i=ord.indexOf(k),j=i+dir;
+    if(i<0||j<0||j>=ord.length)return;
+    [ord[i],ord[j]]=[ord[j],ord[i]];
+    c.order=ord;after(sh);
+  },
+  width(sh,k,delta){
+    const c=cfg(sh);c.w=c.w||{};
+    const col=allCols(sh).find(x=>x.k===k);if(!col)return;
+    let cur=c.w[k];
+    if(!cur){const hr=rowsOf(sh,"head")[0],cell=hr&&hr.querySelector('[data-xk="'+k+'"]');cur=(cell&&cell.getBoundingClientRect().width)||col.min;}
+    c.w[k]=Math.max(28,Math.min(700,Math.round(cur+delta)));
+    after(sh);
+  },
+  rename(sh,k){
+    const c=cfg(sh);c.label=c.label||{};
+    let cur;
+    if(DEF[sh].kind==="form"){const f=formFields().find(x=>fkey(x)===k),lb=f&&f.querySelector("label");cur=c.label[k]||(lb&&lb.dataset.t0)||k;}
+    else{const col=allCols(sh).find(x=>x.k===k);cur=labelOf(sh,col);}
+    const v=prompt("ชื่อหัวคอลัมน์ (เว้นว่าง = ใช้ชื่อเดิม)",cur);
+    if(v===null)return;
+    const t=String(v).trim().slice(0,40);
+    if(!t)delete c.label[k];else c.label[k]=t;
+    if(DEF[sh].kind!=="form"){
+      const col=allCols(sh).find(x=>x.k===k);
+      if(col&&col.extra&&t)col.extra.label=t;
+      if(col&&col.extra&&!t){delete c.label[k];}
+    }
+    after(sh);
+  },
+  span(sh,k){
+    const c=cfg(sh);c.span=c.span||{};
+    const f=formFields().find(x=>fkey(x)===k);if(!f)return;
+    c.span[k]=f.classList.contains("full")?"half":"full";
+    after(sh);
+  },
+  addCol(sh){
+    const nm=el$("xtl-nn-"+sh),tp=el$("xtl-nt-"+sh);
+    const label=((nm&&nm.value)||"").trim().slice(0,40);
+    if(!label){tst("พิมพ์ชื่อคอลัมน์ก่อน");if(nm)nm.focus();return;}
+    const c=cfg(sh);c.extra=c.extra||[];
+    if(c.extra.length>=12){tst("เพิ่มคอลัมน์เองได้สูงสุด 12 คอลัมน์ต่อตาราง");return;}
+    c.extra.push({id:mkId(),label,type:(tp&&tp.value)||"text"});
+    after(sh);tst("เพิ่มคอลัมน์ “"+label+"” แล้ว");
+  },
+  delCol(sh,id){
+    const c=cfg(sh),x=(c.extra||[]).find(e=>e.id===id);if(!x)return;
+    if(!confirm("ลบคอลัมน์ “"+x.label+"” และข้อมูลในคอลัมน์นี้ทั้งหมด?"))return;
+    c.extra=c.extra.filter(e=>e.id!==id);
+    ["w","hide","label"].forEach(p=>{if(c[p])delete c[p]["x_"+id];});
+    if(Array.isArray(c.order))c.order=c.order.filter(k=>k!=="x_"+id);
+    DEF[sh].list().forEach(it=>{if(it&&it.x){delete it.x[id];if(!Object.keys(it.x).length)delete it.x;}});
+    DEF[sh].touch();
+    after(sh);tst("ลบคอลัมน์แล้ว");
+  },
+  cell(sh,i,id,v){
+    const it=DEF[sh].list()[i];if(!it)return;
+    it.x=it.x||{};
+    if(v===""||v===false||v==null)delete it.x[id];else it.x[id]=v;
+    if(!Object.keys(it.x).length)delete it.x;
+    DEF[sh].touch();
+    updateSums(sh);
+  },
+  set(sh,key,val){
+    const c=cfg(sh);
+    if(key==="rowH"||key==="fs"||key==="frz"){if(val)c[key]=Number(val);else delete c[key];}
+    else if(key==="lines"){if(val)c.lines=val;else delete c.lines;}
+    else if(key==="zebra"){if(val==="0")c.zebra=false;else delete c.zebra;}
+    else if(key==="freeze"){if(val)c.freeze=true;else delete c.freeze;}
+    after(sh);
+  },
+  sort(sh,k,dir){
+    const d=DEF[sh],col=allCols(sh).find(x=>x.k===k);
+    if(!col||!col.get)return tst("คอลัมน์นี้เรียงข้อมูลไม่ได้");
+    const arr=d.list();if(arr.length<2)return tst("มีข้อมูลน้อยเกินกว่าจะเรียง");
+    const empty=v=>v===""||v==null||(typeof v==="number"&&isNaN(v));
+    const cmp=(a,b)=>{
+      const x=col.get(a),y=col.get(b),ex=empty(x),ey=empty(y);
+      if(ex&&ey)return 0;if(ex)return 1;if(ey)return -1;
+      const r=(typeof x==="number"&&typeof y==="number")?x-y:String(x).localeCompare(String(y),"th",{numeric:true,sensitivity:"base"});
+      return dir==="desc"?-r:r;
+    };
+    const w=arr.map((it,i)=>({it,i}));
+    w.sort((A,B)=>cmp(A.it,B.it)||A.i-B.i);
+    w.forEach((o,i)=>{arr[i]=o.it;});
+    d.afterSort();
+    tst("เรียงข้อมูลตาม “"+labelOf(sh,col)+"” "+(dir==="desc"?"มาก→น้อย":"น้อย→มาก")+" แล้ว");
+  },
+  reset(sh){
+    if(!confirm("รีเซ็ตรูปแบบตารางนี้กลับเป็นค่าเริ่มต้น? (ข้อมูลและคอลัมน์ที่เพิ่มเองจะยังอยู่)"))return;
+    const c=cfg(sh),keep=c.extra;
+    L[sh]={};if(keep&&keep.length)L[sh].extra=keep;
+    if(DEF[sh].kind==="form"){formFields().forEach(f=>{f.style.order="";f.classList.remove("xtl-hidden");});}
+    after(sh);
+    const sc=DEF[sh].scope&&DEF[sh].scope();if(sc)["data-xtl-lines","data-xtl-zebra","data-xtl-freeze"].forEach(a=>sc.removeAttribute(a));
+    tst("รีเซ็ตรูปแบบตารางแล้ว");
+  }
+};
+window.xtl=API;
+window.xtlApply=apply;
+window.xtlApplyAll=applyAll;
+window.xtlExport=()=>JSON.parse(JSON.stringify(L));
+window.xtlImport=obj=>{
+  if(!obj||typeof obj!=="object"||Array.isArray(obj))return;
+  Object.keys(obj).forEach(k=>{if(DEF[k]||/^t_/.test(k))L[k]=obj[k];});
+  saveL();applyAll();
+};
+
+/* ---------- drag-resize of column header edges ---------- */
+document.addEventListener("pointerdown",ev=>{
+  const h=ev.target&&ev.target.closest&&ev.target.closest(".xtl-rs");if(!h)return;
+  ev.preventDefault();ev.stopPropagation();
+  const isTbl=h.classList.contains("t");
+  const cell=h.parentElement,startX=ev.clientX,startW=cell.getBoundingClientRect().width;
+  let setW;
+  if(isTbl){
+    const tb=cell.closest("table"),key=h.dataset.tk,idx=h.dataset.ci;
+    setW=w=>{cell.style.width=w+"px";cell.style.minWidth=w+"px";tb.style.tableLayout="fixed";const c=(L["t_"+key]=L["t_"+key]||{});c.w=c.w||{};c.w[idx]=w;};
+  }else{
+    const sh=h.dataset.sh,k=h.dataset.k,c=cfg(sh);c.w=c.w||{};
+    setW=w=>{c.w[k]=w;emit();};
+  }
+  h.classList.add("drag");
+  try{h.setPointerCapture(ev.pointerId);}catch(e){}
+  const mv=e=>{setW(Math.max(28,Math.min(700,Math.round(startW+(e.clientX-startX)))));};
+  const up=()=>{
+    h.classList.remove("drag");
+    h.removeEventListener("pointermove",mv);h.removeEventListener("pointerup",up);h.removeEventListener("pointercancel",up);
+    saveL();refreshFreeze();
+    if(!isTbl)refreshPanel(h.dataset.sh);
+  };
+  h.addEventListener("pointermove",mv);h.addEventListener("pointerup",up);h.addEventListener("pointercancel",up);
+},true);
+document.addEventListener("dblclick",ev=>{
+  const h=ev.target&&ev.target.closest&&ev.target.closest(".xtl-rs");if(!h)return;
+  if(h.classList.contains("t")){
+    const key=h.dataset.tk,idx=h.dataset.ci,c=L["t_"+key];
+    if(c&&c.w)delete c.w[idx];
+    h.parentElement.style.width="";h.parentElement.style.minWidth="";saveL();return;
+  }
+  const c=cfg(h.dataset.sh);if(c.w)delete c.w[h.dataset.k];
+  after(h.dataset.sh);
+},true);
+
+/* ---------- read-only tables (history/ledger/summary): sort by header tap + resizable columns ---------- */
+const TBL_BOX=["stock-ledger-list","orderlist","production-history-list","app-history-list","yw-summary","yw-history"];
+function parseCell(s){
+  const t=String(s||"").replace(/[,\s×+−\u2212]/g,m=>m==="−"||m==="\u2212"?"-":"").replace(/[%g]/gi,"");
+  const n=parseFloat(t);return isNaN(n)?null:n;
+}
+function enhanceTable(t){
+  if(t.dataset.xtlT)return;
+  const box=t.closest("[id]");const key=box?box.id:"tbl";
+  t.dataset.xtlT="1";
+  const saved=(L["t_"+key]&&L["t_"+key].w)||{};
+  const ths=[...t.querySelectorAll("thead th")];
+  ths.forEach((th,i)=>{
+    th.setAttribute("data-xtl-h","");th.style.cursor="pointer";th.title="แตะเพื่อเรียงข้อมูล";
+    if(saved[i]){th.style.width=saved[i]+"px";th.style.minWidth=saved[i]+"px";t.style.tableLayout="fixed";}
+    const rs=document.createElement("i");rs.className="xtl-rs t";rs.dataset.tk=key;rs.dataset.ci=String(i);rs.title="ลากเพื่อปรับความกว้าง";
+    th.appendChild(rs);
+    th.addEventListener("click",ev=>{
+      if(ev.target.closest&&ev.target.closest(".xtl-rs"))return;
+      if(th.classList.contains("col-rn"))return;
+      const dir=th.dataset.sort==="asc"?"desc":"asc";
+      ths.forEach(x=>{delete x.dataset.sort;x.textContent=x.textContent.replace(/\s*[▲▼]$/,"");const r2=x.querySelector(".xtl-rs");});
+      sortTable(t,i,dir);
+      ths.forEach((x,j)=>{if(!x.querySelector(".xtl-rs")){const r=document.createElement("i");r.className="xtl-rs t";r.dataset.tk=key;r.dataset.ci=String(j);x.appendChild(r);}});
+      th.dataset.sort=dir;
+      th.firstChild&&(th.firstChild.nodeType===3)&&(th.firstChild.textContent+=(dir==="asc"?" ▲":" ▼"));
+    });
+  });
+}
+function sortTable(t,ci,dir){
+  const tb=t.tBodies[0];if(!tb)return;
+  const trs=[...tb.rows];
+  const val=tr=>{const c=tr.cells[ci];return c?c.textContent.trim():"";};
+  const nums=trs.map(tr=>parseCell(val(tr)));
+  const allNum=nums.every((n,i)=>n!==null||val(trs[i])===""||val(trs[i])==="—")&&nums.some(n=>n!==null);
+  const w=trs.map((tr,i)=>({tr,i,s:val(tr),n:nums[i]}));
+  w.sort((a,b)=>{
+    let r;
+    if(allNum){
+      if(a.n===null&&b.n===null)r=0;else if(a.n===null)return 1;else if(b.n===null)return -1;else r=a.n-b.n;
+    }else r=a.s.localeCompare(b.s,"th",{numeric:true,sensitivity:"base"});
+    return (dir==="desc"?-r:r)||a.i-b.i;
+  });
+  w.forEach(o=>tb.appendChild(o.tr));
+  [...tb.rows].forEach((tr,i)=>{const rn=tr.querySelector(".col-rn");if(rn)rn.textContent=String(i+1);});
+}
+function scanTables(){
+  TBL_BOX.forEach(id=>{const b=el$(id);if(b)b.querySelectorAll("table.xl-table").forEach(enhanceTable);});
+}
+
+/* ---------- re-apply when lists re-render ---------- */
+const WATCH={recipe:"list",stock:"stlist",quick:"quicklist",beef:"beef-tbody"};
+let raf=0;const pend=new Set();
+function needs(sh){
+  const rs=rowsOf(sh,"body");
+  return rs.some(r=>r.dataset.xtl!=="1");
+}
+function schedule(sh){
+  pend.add(sh);
+  if(raf)return;
+  raf=requestAnimationFrame(()=>{raf=0;const a=[...pend];pend.clear();a.forEach(s=>{try{if(needs(s))apply(s);}catch(e){}});});
+}
+Object.keys(WATCH).forEach(sh=>{
+  const e=el$(WATCH[sh]);if(!e)return;
+  new MutationObserver(()=>schedule(sh)).observe(e,{childList:true});
+});
+let tf=0;
+const tobs=new MutationObserver(()=>{if(tf)return;tf=requestAnimationFrame(()=>{tf=0;try{scanTables();}catch(e){}});});
+TBL_BOX.forEach(id=>{const b=el$(id);if(b)tobs.observe(b,{childList:true});});
+window.addEventListener("resize",()=>requestAnimationFrame(refreshFreeze));
+
+applyAll();scanTables();
+})();
+
+</script>
+<script>
+/* ===== NameLink: unified ingredient-name linking + production deduction (stock & beef) ===== */
+(function(){
+"use strict";
+const KEY="ss_name_links_v1";
+const $$=id=>document.getElementById(id);
+const E=s=>String(s==null?"":s).replace(/&/g,"&amp;").replace(/"/g,"&quot;").replace(/</g,"&lt;");
+let D={aliases:{}};
+try{D=JSON.parse(localStorage.getItem(KEY)||"null")||D;}catch(e){}
+if(!D||typeof D!=="object"||!D.aliases)D={aliases:{}};
+const T={};               // temporary (this-session) links
+let tmpSkip=new Set();    // names skipped for the next plan only
+const save=()=>{try{localStorage.setItem(KEY,JSON.stringify(D));}catch(e){}};
+const say=m=>{try{toast(m);}catch(e){}};
+const stockArr=()=>(typeof stock!=="undefined"&&Array.isArray(stock))?stock:[];
+const beefArr=()=>Array.isArray(window.beefStock)?window.beefStock:[];
+
+function norm(s){
+  return String(s==null?"":s).toLowerCase().replace(/[๐-๙]/g,c=>"๐๑๒๓๔๕๖๗๘๙".indexOf(c)).replace(/[\u200b-\u200d\ufeff]/g,"").replace(/[\s\p{P}\p{S}_]+/gu,"");
+}
+function forms(name){
+  const raw=String(name||"");
+  const core=norm(raw.replace(/\([^)]*\)|（[^）]*）/g,""));
+  const paren=[...raw.matchAll(/\(([^)]*)\)|（([^）]*)）/g)].map(m=>norm(m[1]||m[2])).filter(Boolean);
+  const tokens=raw.replace(/\([^)]*\)/g," ").split(/[\s/,\-–]+/).map(norm).filter(x=>x.length>=2);
+  return {full:norm(raw),core,paren,tokens};
+}
+function dice(a,b){
+  if(a.length<2||b.length<2)return a===b?1:0;
+  const m=new Map();for(let i=0;i<a.length-1;i++){const g=a.slice(i,i+2);m.set(g,(m.get(g)||0)+1);}
+  let h=0;for(let i=0;i<b.length-1;i++){const g=b.slice(i,i+2);if(m.get(g)>0){h++;m.set(g,m.get(g)-1);}}
+  return 2*h/((a.length-1)+(b.length-1));
+}
+function scoreOne(qn,name){
+  const f=forms(name);if(!qn||!f.full)return 0;
+  if(qn===f.full||qn===f.core)return 1;
+  if(f.tokens.includes(qn)||f.paren.includes(qn))return 0.95;
+  let sc=0;
+  [f.full,f.core].filter(Boolean).forEach(n=>{
+    const ratio=Math.min(qn.length,n.length)/Math.max(qn.length,n.length);
+    if(qn.length>=2&&n.startsWith(qn))sc=Math.max(sc,0.84+0.1*ratio);
+    else if(qn.length>=2&&n.includes(qn))sc=Math.max(sc,0.77+0.13*ratio);
+    else if(n.length>=3&&qn.includes(n))sc=Math.max(sc,0.77+0.13*ratio);
+    else sc=Math.max(sc,dice(qn,n)*0.9);
+  });
+  return Math.min(sc,0.99);
+}
+function resolve(name,list){
+  list=Array.isArray(list)?list:[];
+  const qn=norm(name);
+  const none={idx:-1,item:null,score:0,level:"none",cands:[]};
+  if(!qn)return none;
+  const al=T[qn]||D.aliases[qn];
+  if(al){
+    let idx=-1;
+    if(al.id)idx=list.findIndex(it=>it&&it.id===al.id);
+    if(idx<0)idx=list.findIndex(it=>it&&norm(it.name)===norm(al.name));
+    if(idx>=0)return {idx,item:list[idx],score:1,level:"alias",cands:[{idx,score:1,name:list[idx].name}]};
+  }
+  const c=[];
+  list.forEach((it,idx)=>{if(!it||!String(it.name||"").trim())return;const s=scoreOne(qn,it.name);if(s>=0.5)c.push({idx,score:s,name:it.name});});
+  c.sort((a,b)=>b.score-a.score);
+  if(!c.length)return none;
+  const top=c[0];
+  let level=top.score>=0.97?"exact":top.score>=0.8?"strong":top.score>=0.62?"fuzzy":"none";
+  if(level==="none")return Object.assign({},none,{cands:c.slice(0,4)});
+  if(level!=="exact"&&c.length>1&&c[1].score>=0.7&&top.score-c[1].score<0.05)level="ambiguous";
+  return {idx:top.idx,item:list[top.idx],score:top.score,level,cands:c.slice(0,5)};
+}
+function learn(alias,item,persist){
+  const a=norm(alias);if(!a||!item||a===norm(item.name))return false;
+  const rec={name:item.name,id:item.id||null};
+  if(persist===false)T[a]=rec;else{D.aliases[a]=Object.assign({alias:String(alias).trim()},rec);save();}
+  return true;
+}
+function learnByName(alias,canonical){
+  const all=stockArr().concat(beefArr());
+  const it=all.find(x=>norm(x.name)===norm(canonical));
+  if(it)return learn(alias,it);
+  const a=norm(alias);if(!a||a===norm(canonical))return false;
+  D.aliases[a]={alias:String(alias).trim(),name:String(canonical).trim(),id:null};save();return true;
+}
+function unlearn(a){delete D.aliases[a];save();}
+function rank(query,list){
+  const r=resolve(query,list);
+  return r.cands.map(c=>({idx:c.idx,name:list[c.idx].name,score:c.score})).slice(0,4);
+}
+window.NameLink={norm,resolve,learn,learnByName,unlearn,rank,aliases:()=>D.aliases,openManager:()=>openManager()};
+
+/* ---------- production plan (stock + beef) ---------- */
+function recipeProductionPlan(){
+  const out={plan:[],beef:[],missing:[],unsupported:[],review:[]};
+  const st=stockArr(),bf=beefArr();
+  rows.forEach((r,ri)=>{
+    const name=String(r.name||"").trim();if(!name)return;
+    const raw=(r.issueOrig!==""&&r.issueOrig!=null)?num(r.issueOrig):num(r.orig);
+    const grams=raw*rowRatio(r);if(!(grams>0))return;
+    if(tmpSkip.has(norm(name))){out.missing.push(name);return;}
+    let res=resolve(name,st),pool="stock";
+    if(res.level==="none"||res.level==="fuzzy"||res.level==="ambiguous"){
+      const rb=resolve(name,bf);
+      if(rb.level!=="none"&&(res.level==="none"||rb.score>res.score+0.04)){res=rb;pool="beef";}
+    }
+    if(res.level==="none"){out.missing.push(name);return;}
+    if(res.level==="ambiguous"||res.level==="fuzzy"){out.review.push({name,ri,pool,cands:res.cands,best:res.idx});return;}
+    const list=pool==="beef"?bf:st,it=list[res.idx];
+    const factor=gramsPerStockUnit(it.unit||(pool==="beef"?"g":""),it);
+    if(factor==null){out.unsupported.push(name+" ("+(it.unit||"ไม่ระบุหน่วย")+")");return;}
+    const q=grams/factor,tgt=pool==="beef"?out.beef:out.plan;
+    const found=tgt.find(x=>x.stockIndex===res.idx);
+    if(found){found.qty+=q;found.grams+=grams;found.recipeRows.push(ri);}
+    else tgt.push({stockIndex:res.idx,item:it.name,qty:q,grams,unit:it.unit||"g",recipeRows:[ri],via:res.level,asked:name});
+  });
+  out.missing=[...new Set(out.missing)];out.unsupported=[...new Set(out.unsupported)];
+  return out;
+}
+function updateProductionSummary(){
+  const el=$$("production-summary");if(!el)return;
+  const P=recipeProductionPlan();
+  const total=rows.reduce((t,r)=>t+Math.max(0,num(r.orig)*rowRatio(r)),0);
+  const hasAny=P.plan.length||P.beef.length||P.missing.length||P.unsupported.length||P.review.length||total>0;
+  let msg="ผลผลิตตามสูตร "+fmt(total)+" g · ตัดสต็อก "+P.plan.length+" รายการ";
+  if(P.beef.length)msg+=" · ตัดตู้เนื้อ "+P.beef.length+" รายการ";
+  if(P.review.length)msg+=" · ⚠ ต้องยืนยันชื่อ "+P.review.length+" รายการ";
+  if(P.missing.length)msg+=" · ข้าม (ไม่มีในสต็อก) "+P.missing.length+" รายการ";
+  if(P.unsupported.length)msg+=" · ข้าม (หน่วยไม่รองรับ) "+P.unsupported.length+" รายการ";
+  el.textContent=msg;
+  let b=$$("nl-link-btn");
+  if(!b){b=document.createElement("button");b.type="button";b.id="nl-link-btn";b.className="b ghost compact";b.style.cssText="margin:6px 0 0;font-size:12px";b.textContent="🔗 เชื่อมชื่อวัตถุดิบ (ชื่อสั้น/ชื่อยาว)";b.onclick=()=>openManager();el.insertAdjacentElement("afterend",b);}
+  const btn=$$("production-save-btn");if(btn)btn.disabled=PROD_LOCK.busy||!hasAny;
+}
+function pool(p){return p==="beef"?beefArr():stockArr();}
+function reviewDialog(review,done){
+  const st=stockArr(),bf=beefArr();
+  let ov=$$("nl-review-ov");if(ov)ov.remove();
+  ov=document.createElement("div");ov.id="nl-review-ov";ov.className="nl-ov";
+  const opts=(r)=>{
+    const seen=new Set(),o=[];
+    r.cands.forEach(c=>{const k=r.pool+":"+c.idx;seen.add(k);o.push(`<option value="${k}" ${c.idx===r.best?"selected":""}>${E(pool(r.pool)[c.idx].name)} (${Math.round(c.score*100)}%)</option>`);});
+    st.forEach((it,i)=>{if(it.name&&!seen.has("stock:"+i))o.push(`<option value="stock:${i}">${E(it.name)}</option>`);});
+    bf.forEach((it,i)=>{if(it.name&&!seen.has("beef:"+i))o.push(`<option value="beef:${i}">🥩 ${E(it.name)}</option>`);});
+    o.push('<option value="skip">— ข้าม ไม่ตัดสต็อกรายการนี้ —</option>');
+    return o.join("");
+  };
+  ov.innerHTML=`<div class="nl-card"><h3>🔗 ยืนยันชื่อวัตถุดิบก่อนตัดสต็อก</h3><p class="nl-hint">ชื่อในสูตรไม่ตรงกับสต็อกแบบชัดเจน เลือกรายการที่ถูกต้อง ระบบจะจำไว้ใช้ครั้งต่อไป</p>`+
+    review.map((r,i)=>`<div class="nl-row"><div class="nl-q">“${E(r.name)}” <small>(${r.cands.length>1?"มีหลายรายการใกล้เคียง":"ชื่อใกล้เคียง"})</small></div><select id="nl-rv-${i}">${opts(r)}</select></div>`).join("")+
+    `<label class="nl-chk"><input type="checkbox" id="nl-rv-keep" checked> จำการเชื่อมโยงนี้ถาวร</label><div class="nl-btns"><button type="button" class="b ghost" id="nl-rv-cancel">ยกเลิก</button><button type="button" class="b save" id="nl-rv-ok">ตกลงและทำต่อ</button></div></div>`;
+  document.body.appendChild(ov);
+  $$("nl-rv-cancel").onclick=()=>ov.remove();
+  $$("nl-rv-ok").onclick=()=>{
+    const keep=$$("nl-rv-keep").checked;
+    review.forEach((r,i)=>{
+      const v=$$("nl-rv-"+i).value;
+      if(v==="skip"){tmpSkip.add(norm(r.name));return;}
+      const [p,ix]=v.split(":");const it=pool(p)[Number(ix)];
+      if(it)learn(r.name,it,keep);
+    });
+    ov.remove();done();
+  };
+}
+function confirmProduction(again){
+  if(PROD_LOCK.busy)return;
+  const recipe=String($$("recipe-name")?.value||"").trim();if(!recipe)return alert("กรุณาระบุชื่อสูตรก่อนบันทึกการผลิต");
+  if(!again)tmpSkip=new Set();
+  const P=recipeProductionPlan();
+  if(P.review.length){return reviewDialog(P.review,()=>confirmProduction(true));}
+  const {plan,beef,missing,unsupported}=P;
+  const totalGrams=rows.reduce((t,r)=>t+Math.max(0,num(r.orig)*rowRatio(r)),0);
+  if(!plan.length&&!beef.length&&!missing.length&&!unsupported.length&&!(totalGrams>0))return alert("ยังไม่มีรายการวัตถุดิบหรือน้ำหนักในสูตรให้บันทึก");
+  if(missing.length||unsupported.length){
+    let msg="ต้องการบันทึกการผลิตต่อโดยข้ามรายการที่ตัดสต็อกไม่ได้หรือไม่?\n\n• จะตัดสต็อกจริง: "+(plan.length+beef.length)+" รายการ";
+    if(missing.length)msg+="\n• ข้าม (ไม่มีในสต็อก): "+missing.join(", ");
+    if(unsupported.length)msg+="\n• ข้าม (หน่วยไม่รองรับ): "+unsupported.join(", ");
+    msg+="\n\nแก้ได้ด้วยปุ่ม “เชื่อมชื่อวัตถุดิบ” หรือตั้งน้ำหนักต่อหน่วยในหน้าสต็อก\nประวัติการผลิตจะถูกบันทึกครบตามปกติ";
+    if(!confirm(msg))return;
+  }
+  const st=stockArr(),bf=beefArr();
+  const deficits=plan.filter(x=>sNum(st[x.stockIndex].qty)-x.qty<0).map(x=>x.item+": เหลือ "+fmt(sNum(st[x.stockIndex].qty)-x.qty)+" "+x.unit)
+    .concat(beef.filter(x=>sNum(bf[x.stockIndex].warm)+sNum(bf[x.stockIndex].freezer)-x.qty<0).map(x=>"🥩 "+x.item+": ตู้เนื้อมีไม่พอ (ขาด "+fmt(x.qty-sNum(bf[x.stockIndex].warm)-sNum(bf[x.stockIndex].freezer))+" "+x.unit+")"));
+  if(deficits.length&&!confirm("วัตถุดิบบางรายการจะติดลบ/ไม่พอหลังตัดสต็อก:\n"+deficits.join("\n")+"\n\nยืนยันว่าผลิตเสร็จแล้วและต้องการบันทึกต่อหรือไม่?"))return;
+  const now=Date.now();
+  const fingerprint=JSON.stringify({recipe,ratio:Number(ratio.toFixed(6)),items:plan.concat(beef).map(x=>[x.item.toLocaleLowerCase(),Number(x.qty.toFixed(4)),x.unit]).sort((a,b)=>a[0].localeCompare(b[0]))});
+  const last=productionHistory[0];
+  if(last&&!last.reverted&&now-(Number(last.at)||0)<120000&&last.fingerprint===fingerprint&&!confirm("พบรายการผลิตสูตรและปริมาณเดียวกันที่เพิ่งบันทึกเมื่อ "+new Date(last.at).toLocaleTimeString("th-TH")+"\n\nหากเป็นการผลิตคนละรอบ ให้ยืนยันเพื่อตัดสต็อกอีกครั้ง"))return;
+  const id="prod_"+now.toString(36)+"_"+Math.random().toString(36).slice(2,9);
+  const record={id,recipe,ratio,fingerprint,at:now,totalGrams,items:[],skippedMissing:missing,skippedUnsupported:unsupported};
+  PROD_LOCK.busy=true;const sb=$$("production-save-btn");if(sb)sb.disabled=true;
+  try{
+    plan.forEach((x,j)=>{
+      const it=st[x.stockIndex],before=sNum(it.qty),after=before-x.qty;
+      record.items.push({pool:"stock",itemId:it.id||null,item:it.name,qty:x.qty,grams:x.grams,unit:x.unit,before,after,asked:x.asked});
+      it.qty=Number(after.toFixed(4));
+      stockMoves.unshift({id:"mv_"+id+"_"+j,itemId:it.id||null,item:it.name,type:"production",qty:Number(x.qty.toFixed(4)),delta:Number((-x.qty).toFixed(4)),before,after,unit:x.unit,note:"ผลิตสูตร "+recipe,user:"",at:now,productionId:id});
+    });
+    const stamp=new Date().toLocaleString("th-TH",{hour:"2-digit",minute:"2-digit",day:"2-digit",month:"2-digit"});
+    beef.forEach(x=>{
+      const it=bf[x.stockIndex],w=sNum(it.warm),f=sNum(it.freezer);
+      const fromW=Math.min(w,x.qty),fromF=Math.min(f,x.qty-fromW);
+      it.warm=Number((w-fromW).toFixed(4));it.freezer=Number((f-fromF).toFixed(4));
+      record.items.push({pool:"beef",itemId:it.id||null,item:it.name,qty:x.qty,grams:x.grams,unit:x.unit,before:w+f,after:it.warm+it.freezer,fromWarm:fromW,fromFreezer:fromF,asked:x.asked});
+      if(Array.isArray(window.beefLog))window.beefLog.unshift({name:it.name,label:"ตัดผลิต: "+recipe,qty:fromW+fromF,unit:it.unit||"g",note:"ตัดอัตโนมัติจากสูตร",at:stamp});
+    });
+    productionHistory.unshift(record);productionHistory=productionHistory.slice(0,500);stockMoves=stockMoves.slice(0,1500);
+    stockAt=now;localStorage.setItem(STKEY,JSON.stringify({items:stock,cats,moves:stockMoves,productions:productionHistory,at:stockAt}));
+    if(beef.length){try{window.saveBeefStock();window.renderBeefStock();}catch(e){}}
+    if(es2)pushStock();renderStock();renderStockLedger();renderProductionHistory();
+    const skip=missing.length+unsupported.length;
+    addAppHistory({title:"ผลิตเสร็จ: "+recipe,detail:((plan.length+beef.length)?"ตัดสต็อก "+(plan.length+beef.length)+" รายการ":"ไม่ตัดสต็อก")+(skip?" · ข้าม "+skip+" รายการ":"")+" · "+fmt(record.totalGrams)+" g"});
+    toast(skip?"บันทึกการผลิตแล้ว (ข้าม "+skip+" รายการที่ตัดสต็อกไม่ได้)":"บันทึกการผลิตและตัดสต็อกแล้ว");
+  }catch(e){alert("บันทึกการผลิตไม่สำเร็จ: "+e.message+"\nกรุณาตรวจสอบพื้นที่จัดเก็บก่อนลองใหม่");}
+  finally{PROD_LOCK.busy=false;updateProductionSummary();}
+}
+function revertProduction(id){
+  const p=productionHistory.find(x=>x.id===id);if(!p||p.reverted)return;
+  if(!confirm("ยกเลิกการผลิต “"+(p.recipe||"")+"” และคืนวัตถุดิบเข้าสต็อกตามที่ตัดไป?\n\n(ยอดที่คุณแก้เองหลังจากนั้นจะถูกบวกคืนเพิ่มจากยอดปัจจุบัน)"))return;
+  const now=Date.now(),st=stockArr(),bf=beefArr();
+  const stamp=new Date().toLocaleString("th-TH",{hour:"2-digit",minute:"2-digit",day:"2-digit",month:"2-digit"});
+  (p.items||[]).forEach((x,j)=>{
+    if(x.pool==="beef"){
+      let it=bf.find(b=>x.itemId&&b.id===x.itemId)||bf.find(b=>norm(b.name)===norm(x.item));
+      if(it){it.warm=Number((sNum(it.warm)+sNum(x.fromWarm)).toFixed(4));it.freezer=Number((sNum(it.freezer)+sNum(x.fromFreezer)).toFixed(4));
+        if(Array.isArray(window.beefLog))window.beefLog.unshift({name:it.name,label:"คืนจากยกเลิกผลิต: "+(p.recipe||""),qty:sNum(x.fromWarm)+sNum(x.fromFreezer),unit:it.unit||"g",note:"ยกเลิกการผลิต",at:stamp});}
+    }else{
+      let i=st.findIndex(s=>x.itemId&&s.id===x.itemId);if(i<0)i=st.findIndex(s=>norm(s.name)===norm(x.item));
+      if(i>=0){const before=sNum(st[i].qty),after=before+Number(x.qty||0);st[i].qty=Number(after.toFixed(4));
+        stockMoves.unshift({id:"mv_rv_"+id+"_"+j,itemId:st[i].id||null,item:st[i].name,type:"production_revert",qty:Number(x.qty||0),delta:Number(x.qty||0),before,after,unit:x.unit,note:"ยกเลิกการผลิต "+(p.recipe||""),user:"",at:now,productionId:id});}
+    }
+  });
+  p.reverted=now;stockMoves=stockMoves.slice(0,1500);
+  saveStock(true);try{window.saveBeefStock();window.renderBeefStock();}catch(e){}
+  renderStock();renderStockLedger();renderProductionHistory();
+  addAppHistory({title:"ยกเลิกการผลิต: "+(p.recipe||""),detail:"คืนสต็อก "+(p.items||[]).length+" รายการ"});
+  toast("ยกเลิกการผลิตและคืนสต็อกแล้ว");
+}
+function renderProductionHistory(){
+  const box=$$("production-history-list");if(!box)return;
+  box.innerHTML=productionHistory.length?`<div class="xl-table-wrap"><table class="xl-table"><thead><tr><th class="col-rn">#</th><th>วันเวลา</th><th>สูตร</th><th class="col-num">ตัวคูณ</th><th class="col-num">ผลผลิต (g)</th><th>รายการที่ตัดสต็อก</th><th>จัดการ</th></tr></thead><tbody>${productionHistory.slice(0,100).map((p,idx)=>`<tr${p.reverted?' style="opacity:.55"':""}><td class="col-rn">${idx+1}</td><td style="white-space:nowrap">${new Date(p.at).toLocaleString("th-TH",{dateStyle:"short",timeStyle:"short"})}</td><td><b>${E(p.recipe||"สูตรไม่ระบุ")}</b></td><td class="col-num">×${fmt(Number(p.ratio)||1)}</td><td class="col-num">${fmt(Number(p.totalGrams)||0)}</td><td style="font-size:11.5px">${((p.items||[]).map(x=>(x.pool==="beef"?"🥩 ":"")+E(x.item)+(x.asked&&x.asked!==x.item?' <span style="color:var(--muted)">(สูตร: '+E(x.asked)+")</span>":"")+': <span class="minus">−'+fmt(Number(x.qty)||0)+"</span> "+E(x.unit||"")+" ("+fmt(Number(x.before)||0)+"→"+fmt(Number(x.after)||0)+")").concat((p.skippedMissing||[]).length?['<span style="color:var(--muted)">ข้าม (ไม่มีในสต็อก): '+p.skippedMissing.map(E).join(", ")+"</span>"]:[]).concat((p.skippedUnsupported||[]).length?['<span style="color:var(--muted)">ข้าม (หน่วยไม่รองรับ): '+p.skippedUnsupported.map(E).join(", ")+"</span>"]:[])).join("<br>")||"—"}</td><td>${p.reverted?'<span style="color:var(--muted)">↩ ยกเลิกแล้ว</span>':`<button type="button" class="b ghost compact" onclick="revertProduction('${p.id}')">↩ ยกเลิก/คืนสต็อก</button>`}</td></tr>`).join("")}</tbody></table></div>`:'<div class="empty">ยังไม่มีประวัติการผลิต</div>';
+}
+window.NLX={recipeProductionPlan,updateProductionSummary,confirmProduction:()=>confirmProduction(false),renderProductionHistory,
+  receiptMatchInfo:(name)=>{const r=resolve(name,stockArr());if(r.level==="none")return {index:"new",score:0,level:"new"};return {index:String(r.idx),score:r.score,level:(r.level==="exact"||r.level==="alias")?"exact":"fuzzy"};}};
+window.revertProduction=revertProduction;
+
+/* ---------- manager UI ---------- */
+function allNames(){
+  const set=new Map();
+  const add=(n,src)=>{n=String(n||"").trim();if(!n)return;const k=norm(n);if(!set.has(k))set.set(k,{name:n,src});};
+  try{rows.forEach(r=>add(r.name,"สูตรปัจจุบัน"));}catch(e){}
+  try{const s=getSaved()||{};Object.keys(s).forEach(k=>{const d=s[k];const rr=Array.isArray(d)?d:(d&&d.rows)||[];rr.forEach(r=>add(r.name,"สูตร: "+k));});}catch(e){}
+  try{ywRecords().forEach(v=>add(v.ingredient,"Yield"));}catch(e){}
+  return [...set.values()];
+}
+function itemOptions(sel){
+  let o='<option value="">— เลือกวัตถุดิบในสต็อก —</option>';
+  stockArr().forEach((it,i)=>{if(it.name)o+=`<option value="stock:${i}"${sel==="stock:"+i?" selected":""}>${E(it.name)}</option>`;});
+  beefArr().forEach((it,i)=>{if(it.name)o+=`<option value="beef:${i}"${sel==="beef:"+i?" selected":""}>🥩 ${E(it.name)}</option>`;});
+  return o;
+}
+function openManager(){
+  let ov=$$("nl-mgr-ov");if(ov)ov.remove();
+  ov=document.createElement("div");ov.id="nl-mgr-ov";ov.className="nl-ov";document.body.appendChild(ov);
+  const draw=()=>{
+    const al=Object.entries(D.aliases);
+    const un=allNames().map(n=>{const a=resolve(n.name,stockArr()),b=resolve(n.name,beefArr());const best=(b.level!=="none"&&b.score>a.score)?b:a;return Object.assign({},n,{res:best,pool:best===b&&b.level!=="none"?"beef":"stock"});}).filter(x=>x.res.level==="none"||x.res.level==="fuzzy"||x.res.level==="ambiguous");
+    ov.innerHTML=`<div class="nl-card nl-wide"><div class="nl-head"><h3>🔗 ชื่อเรียกวัตถุดิบ</h3><button type="button" class="b ghost compact" id="nl-close">✕ ปิด</button></div>
+    <p class="nl-hint">บอกระบบว่าชื่อสั้น/ชื่อเรียกในสูตร ใบเสร็จ หรือคำสั่งเสียง คือวัตถุดิบตัวไหนในสต็อก เพื่อให้ตัด/เติมสต็อกอัตโนมัติได้แม่นยำทุกหน้า</p>
+    <div class="nl-sec">➕ เชื่อมชื่อใหม่</div>
+    <div class="nl-add"><input id="nl-new-alias" type="text" placeholder="ชื่อที่ใช้เรียก เช่น นม, พริก"><select id="nl-new-item">${itemOptions("")}</select><button type="button" class="b save compact" id="nl-add-btn">เชื่อม</button></div>
+    <div class="nl-sec">⚠ ชื่อที่ยังจับคู่ไม่ชัดเจน (${un.length})</div>
+    ${un.length?un.map((x,i)=>`<div class="nl-row"><div class="nl-q">“${E(x.name)}” <small>${E(x.src)} · ${x.res.level==="none"?"ไม่พบ":x.res.level==="ambiguous"?"หลายรายการ":"คล้ายกัน"}</small></div><div class="nl-add"><select id="nl-un-${i}">${itemOptions(x.res.idx>=0?x.pool+":"+x.res.idx:"")}</select><button type="button" class="b save compact" data-un="${i}">เชื่อม</button></div></div>`).join(""):'<div class="nl-hint">✓ ทุกชื่อในสูตรจับคู่กับสต็อกได้แล้ว</div>'}
+    <div class="nl-sec">📒 ชื่อเรียกที่จำไว้ (${al.length})</div>
+    ${al.length?al.map(([k,v])=>`<div class="nl-row nl-line"><span>“${E(v.alias||k)}” → <b>${E(v.name)}</b></span><button type="button" class="b ghost compact" data-del="${E(k)}">🗑</button></div>`).join(""):'<div class="nl-hint">ยังไม่มีชื่อเรียกที่จำไว้</div>'}
+    </div>`;
+    $$("nl-close").onclick=()=>{ov.remove();try{updateProductionSummary();}catch(e){}};
+    $$("nl-add-btn").onclick=()=>{
+      const a=$$("nl-new-alias").value.trim(),v=$$("nl-new-item").value;
+      if(!a||!v)return say("กรอกชื่อเรียกและเลือกวัตถุดิบก่อน");
+      const [p,ix]=v.split(":");learn(a,pool(p)[Number(ix)]);say("เชื่อมชื่อแล้ว");draw();
+    };
+    ov.querySelectorAll("[data-un]").forEach(b=>b.onclick=()=>{
+      const i=Number(b.dataset.un),v=$$("nl-un-"+i).value;if(!v)return say("เลือกวัตถุดิบก่อน");
+      const [p,ix]=v.split(":");learn(un[i].name,pool(p)[Number(ix)]);say("เชื่อมชื่อแล้ว");draw();
+    });
+    ov.querySelectorAll("[data-del]").forEach(b=>b.onclick=()=>{unlearn(b.dataset.del);draw();});
+  };
+  draw();
+}
+
+/* ---------- settings entry + styles ---------- */
+const st=document.createElement("style");
+st.textContent=`.nl-ov{position:fixed;inset:0;z-index:10050;background:rgba(0,0,0,.45);display:flex;align-items:center;justify-content:center;padding:12px}
+.nl-card{background:var(--card,#fff);color:var(--text);border-radius:12px;padding:14px;max-width:460px;width:100%;max-height:88vh;overflow:auto;box-shadow:0 10px 40px rgba(0,0,0,.35)}
+.nl-card.nl-wide{max-width:560px}.nl-card h3{margin:0 0 6px;font-size:16px}.nl-head{display:flex;justify-content:space-between;align-items:center;gap:8px}
+.nl-hint{font-size:11.5px;color:var(--muted);margin:4px 0 8px}.nl-sec{font-weight:800;margin:12px 0 6px;font-size:13px}
+.nl-row{margin:8px 0;padding-bottom:8px;border-bottom:1px dashed var(--line,#ddd)}.nl-q{font-size:13px;margin-bottom:4px}.nl-q small{color:var(--muted)}
+.nl-row select,.nl-add select,.nl-add input{width:100%;box-sizing:border-box;padding:8px;border-radius:8px;border:1px solid var(--line,#ccc);background:var(--card,#fff);color:var(--text);font-size:13px}
+.nl-add{display:flex;gap:6px;flex-wrap:wrap}.nl-add input{flex:1;min-width:120px;width:auto}.nl-add select{flex:2;min-width:140px;width:auto}
+.nl-line{display:flex;justify-content:space-between;align-items:center;gap:8px;font-size:13px}.nl-chk{display:flex;gap:6px;align-items:center;font-size:12.5px;margin:8px 0}
+.nl-btns{display:flex;gap:8px;justify-content:flex-end;margin-top:10px}`;
+document.head.appendChild(st);
+(function addCard(){
+  const anchor=$$("button-label-card");if(!anchor||$$("nl-settings-card"))return;
+  const c=document.createElement("div");c.className="card";c.id="nl-settings-card";
+  c.innerHTML=`<h3>🔗 ชื่อเรียกวัตถุดิบ (เชื่อมชื่อสั้น/ชื่อยาว)</h3><p class="hint" style="text-align:left;margin:0 0 10px">ให้ทุกหน้า (สูตร สต็อก ใบเสร็จ Yield และผู้ช่วย AI) รู้ว่าชื่อสั้นกับชื่อยาวคือวัตถุดิบเดียวกัน เพื่อตัด/เติมสต็อกอัตโนมัติได้ถูกต้อง</p><div class="settings-tools"><button class="b save" type="button" onclick="NameLink.openManager()">จัดการชื่อเรียกวัตถุดิบ</button></div>`;
+  anchor.parentNode.insertBefore(c,anchor);
+})();
+try{updateProductionSummary();renderProductionHistory();}catch(e){}
+})();
+</script>
+<script>
+/* ===== XFS: fullscreen Excel editor for every table + quick-tools popup + touch drag-select ===== */
+(function(){
+"use strict";
+const $x=id=>document.getElementById(id);
+const say=m=>{try{toast(m);}catch(e){}};
+const X={on:false,origin:"home",ph:null,tmp:false};
+let lastTab="home",opening=false;
+const _show=window.showTab;
+if(typeof _show==="function")window.showTab=function(t){if(!opening&&!X.on)lastTab=t;return _show.apply(this,arguments);};
+
+/* ---------- styles ---------- */
+const st=document.createElement("style");
+st.textContent=`
+#xfs-bar{display:none}
+body.xfs-on{overflow:hidden}
+body.xfs-on #xfs-bar{display:flex;align-items:center;gap:6px;position:fixed;left:0;right:0;top:0;height:46px;z-index:9600;padding:4px 8px;background:var(--accent,#7a4b2a);color:#fff;box-shadow:0 2px 8px rgba(0,0,0,.3)}
+#xfs-bar button{height:34px;border:0;border-radius:8px;padding:0 10px;font-weight:700;font-size:13px;background:rgba(255,255,255,.18);color:#fff;white-space:nowrap}
+#xfs-bar button.on{background:#fff;color:var(--accent,#7a4b2a)}
+#xfs-title{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:800;font-size:14px}
+body.xfs-on>#excel-workspace{position:fixed!important;left:0;right:0;top:46px;bottom:0;z-index:9500;overflow:auto;background:var(--bg,#fff);margin:0!important;border-radius:0!important;border:0!important;padding:6px;box-sizing:border-box;display:block}
+body.xfs-on>#excel-workspace .excel-grid-wrap{max-height:calc(100dvh - 255px)!important;min-height:200px}
+body.xfs-min>#excel-workspace .excel-grid-wrap{max-height:calc(100dvh - 120px)!important}
+body.xfs-min>#excel-workspace :is(.xlr-ribbon-tabs,.xlr-ribbon-panel){display:none!important}
+body.xfs-sel #excel-grid-wrap td[data-cell]{touch-action:none}
+#excel-grid-wrap td[data-cell]{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+#xq-pop{position:fixed;z-index:9700;display:none;max-width:calc(100vw - 12px);background:#1f2937;color:#fff;border-radius:10px;box-shadow:0 6px 24px rgba(0,0,0,.45);padding:5px}
+#xq-pop.on{display:block}
+#xq-pop .row{display:flex;gap:3px;overflow-x:auto;scrollbar-width:none}
+#xq-pop .row::-webkit-scrollbar{display:none}
+#xq-pop button{flex:none;min-width:38px;height:36px;border:0;border-radius:7px;background:rgba(255,255,255,.1);color:#fff;font-size:15px;font-weight:700;padding:0 8px}
+#xq-pop button:active{background:rgba(255,255,255,.3)}
+#xq-pop .sw{width:30px;min-width:30px;height:30px;border:2px solid rgba(255,255,255,.5);border-radius:50%;padding:0}
+#xq-pop .sub{display:none;margin-top:5px;gap:5px;flex-wrap:wrap;align-items:center}
+#xq-pop .sub.on{display:flex}
+#xq-pop .sub small{font-size:10px;opacity:.8;width:100%}
+.xfs-tools{display:flex;gap:6px;align-items:center;margin:0 0 6px;flex-wrap:wrap}
+.xfs-tools small{color:var(--muted);font-size:10.5px}
+input.stock-balance{width:100%;box-sizing:border-box;text-align:right;font-weight:800;min-width:0}
+input.xl-qcell.qin{width:100%;box-sizing:border-box;text-align:right;min-width:0;border:0;background:transparent;font:inherit}
+`;
+document.head.appendChild(st);
+
+/* ---------- top bar ---------- */
+const bar=document.createElement("div");bar.id="xfs-bar";
+bar.innerHTML='<button type="button" id="xfs-back">← กลับ</button><span id="xfs-title"></span><button type="button" id="xfs-sync" title="ซิงค์กลับหน้าแอป">🔄</button><button type="button" id="xfs-save" title="ดาวน์โหลดไฟล์ Excel (.xlsx)">⬇ .xlsx</button><button type="button" id="xfs-min" title="ซ่อน/แสดงแถบเครื่องมือ">▭ เครื่องมือ</button><button type="button" id="xfs-sel" title="โหมดลากเลือก: ลากนิ้วคลุมเซลล์ได้ทันที">☝ ลากเลือก</button>';
+document.body.appendChild(bar);
+$x("xfs-back").onclick=()=>exit(true);
+$x("xfs-sync").onclick=()=>{try{const sh=excelSheet();if(sh&&sh.linkedTo){syncExcelToApp(false);}else say("ชีตนี้เป็นสำเนา ไม่ซิงค์กลับ");}catch(e){}};
+$x("xfs-save").onclick=()=>{try{exportExcelWorkbook();}catch(e){say("ส่งออกไม่สำเร็จ");}};
+$x("xfs-min").onclick=e=>{const on=document.body.classList.toggle("xfs-min");e.currentTarget.classList.toggle("on",on);hidePop();};
+$x("xfs-sel").onclick=e=>{const on=document.body.classList.toggle("xfs-sel");e.currentTarget.classList.toggle("on",on);say(on?"โหมดลากเลือก: ลากนิ้วบนช่องเพื่อคลุมหลายเซลล์ (เลื่อนตารางโดยลากที่หัวแถว/คอลัมน์)":"กลับสู่โหมดปกติ: กดค้างที่ช่องแล้วลากเพื่อคลุมเซลล์");};
+
+/* ---------- enter / exit ---------- */
+function enter(){
+  const ws=$x("excel-workspace");if(!ws)return;
+  if(!X.ph){X.ph=document.createComment("xfs-anchor");ws.parentNode.insertBefore(X.ph,ws);}
+  document.body.appendChild(ws);ws.open=true;
+  X.on=true;document.body.classList.add("xfs-on");
+  try{history.pushState({xfs:1},"");}catch(e){}
+  try{renderExcelWorkbook();}catch(e){}
+  setTitle();
+}
+function setTitle(){
+  try{const sh=excelSheet();const t=$x("xfs-title");if(t)t.textContent="⛶ "+(sh?sh.name:"Excel")+(sh&&sh.linkedTo?" · ซิงค์กับแอป":" · สำเนา (ไม่ซิงค์กลับ)");}catch(e){}
+}
+function exit(doSync){
+  if(!X.on)return;
+  if(doSync!==false){try{const sh=excelSheet();if(sh&&sh.linkedTo)syncExcelToApp(true);}catch(e){}}
+  hidePop();
+  const ws=$x("excel-workspace");
+  if(ws&&X.ph&&X.ph.parentNode)X.ph.parentNode.insertBefore(ws,X.ph.nextSibling);
+  document.body.classList.remove("xfs-on","xfs-min","xfs-sel");
+  ["xfs-min","xfs-sel"].forEach(i=>$x(i)&&$x(i).classList.remove("on"));
+  X.on=false;
+  opening=true;try{showTab(X.origin||lastTab||"home");}finally{opening=false;}
+  try{render();}catch(e){}try{renderStock();}catch(e){}try{renderQuickStock();}catch(e){}try{window.renderBeefStock&&renderBeefStock();}catch(e){}try{ywRender();}catch(e){}
+  if(history.state&&history.state.xfs){try{history.back();}catch(e){}}
+}
+window.addEventListener("popstate",()=>{if(X.on)exit(true);});
+window.xfsOpen=function(kind){
+  X.origin=lastTab;opening=true;
+  try{openLinkedExcelEditor(kind);}finally{opening=false;}
+  enter();
+};
+window.xfsSnapshot=function(boxId,title){
+  const box=$x(boxId),t=box&&box.querySelector("table");
+  if(!t)return say("ยังไม่มีข้อมูลในตารางนี้");
+  const heads=[...t.querySelectorAll("thead th")].map(th=>th.textContent.replace(/\s*[▲▼]$/,"").trim());
+  const rows=[...t.querySelectorAll("tbody tr")].map(tr=>[...tr.cells].map(td=>{
+    const tx=(td.innerText||td.textContent||"").replace(/\s+\n/g,"\n").trim();
+    const raw=tx.replace(/[,\s]/g,"").replace(/^[−–]/,"-").replace(/^×/,"");
+    return /^[+-]?\d+(\.\d+)?$/.test(raw)?Number(raw):tx;
+  }));
+  X.origin=lastTab;opening=true;
+  try{loadSnapshotIntoExcel(title,heads,rows);}finally{opening=false;}
+  enter();
+};
+window.xfsOpenCurrent=function(){X.origin=lastTab;enter();};
+
+/* ---------- entry buttons next to read-only tables ---------- */
+const SNAP=[["stock-ledger-list","ประวัติสต็อก"],["orderlist","รายการสั่งซื้อ"],["production-history-list","ประวัติการผลิต"],["app-history-list","ประวัติใช้งาน"],["yw-summary","สรุป Yield"]];
+SNAP.forEach(([id,title])=>{
+  const b=$x(id);if(!b||b.previousElementSibling&&b.previousElementSibling.classList.contains("xfs-tools"))return;
+  const d=document.createElement("div");d.className="xfs-tools";
+  d.innerHTML='<button type="button" class="b ghost compact">⛶ เปิดเป็น Excel เต็มจอ</button><small>สำเนาตารางนี้ แก้ไข/จัดรูปแบบ/คำนวณได้อิสระ (ไม่ซิงค์กลับ)</small>';
+  d.firstChild.onclick=()=>xfsSnapshot(id,title);
+  b.insertAdjacentElement("beforebegin",d);
+});
+(function(){
+  const b=$x("yw-history");if(!b||b.previousElementSibling&&b.previousElementSibling.classList.contains("xfs-tools"))return;
+  const d=document.createElement("div");d.className="xfs-tools";
+  d.innerHTML='<button type="button" class="b ghost compact">⛶ แก้ไขเต็มจอ (Excel)</button><small>แก้ไข/ลบ/เพิ่มรายการ Yield แล้วซิงค์กลับอัตโนมัติ</small>';
+  d.firstChild.onclick=()=>xfsOpen("yield");
+  b.insertAdjacentElement("beforebegin",d);
+})();
+(function(){
+  const tabs=document.querySelector("#excel-workspace .xlr-ribbon-tabs");
+  if(tabs&&!tabs.querySelector("[data-xfs]")){const b=document.createElement("button");b.type="button";b.className="xlr-rtab";b.dataset.xfs="1";b.textContent="⛶ เต็มจอ";b.onclick=()=>xfsOpenCurrent();tabs.appendChild(b);}
+})();
+
+/* ---------- quick tools popup ---------- */
+let pop=null;
+const PAL=["#ffffff","#fff2cc","#fde2e2","#e2f0d9","#dbeafe","#ede9fe","#fcd5b4","#d9d9d9","#ffd966","#f4b183","#a9d18e","#9dc3e6"];
+const TXT=["#111111","#c00000","#0b6b2e","#1d4ed8","#7c3aed","#b45309","#6b7280","#ffffff"];
+function ensurePop(){
+  if(pop)return pop;
+  pop=document.createElement("div");pop.id="xq-pop";
+  pop.innerHTML='<div class="row">'+
+   '<button data-a="edit" title="แก้ไขช่อง">✎</button><button data-a="copy" title="คัดลอก">⧉</button><button data-a="cut" title="ตัด">✂</button><button data-a="paste" title="วาง">📋</button><button data-a="clear" title="ล้างค่า">⌫</button>'+
+   '<button data-a="bold" title="ตัวหนา"><b>B</b></button><button data-a="color" title="สีพื้น/สีอักษร">🎨</button><button data-a="sum" title="สูตรลัด">∑</button><button data-a="merge" title="ผสานเซลล์">⊞</button>'+
+   '<button data-a="rowAbove" title="แทรกแถวบน">↥▭</button><button data-a="rowBelow" title="แทรกแถวล่าง">↧▭</button><button data-a="rowDel" title="ลบแถว">−แถว</button>'+
+   '<button data-a="colLeft" title="แทรกคอลัมน์ซ้าย">◧</button><button data-a="colRight" title="แทรกคอลัมน์ขวา">◨</button><button data-a="colDel" title="ลบคอลัมน์">−คอล</button>'+
+   '<button data-a="asc" title="เรียงน้อย→มาก ตามคอลัมน์">A↓</button><button data-a="desc" title="เรียงมาก→น้อย">Z↑</button><button data-a="undo" title="ย้อนกลับ">↶</button></div>'+
+   '<div class="sub" id="xq-sub-color"><small>สีพื้น</small>'+PAL.map(c=>'<button class="sw" data-fill="'+c+'" style="background:'+c+'"></button>').join("")+'<small>สีตัวอักษร</small>'+TXT.map(c=>'<button class="sw" data-txt="'+c+'" style="background:'+c+'"></button>').join("")+'</div>'+
+   '<div class="sub" id="xq-sub-sum"><small>ใส่ผลลัพธ์ไว้ใต้ช่วงที่เลือก</small>'+["SUM","AVERAGE","MIN","MAX","COUNT"].map(f=>'<button data-f="'+f+'">'+f+'</button>').join("")+'</div>';
+  document.body.appendChild(pop);
+  pop.addEventListener("pointerdown",e=>e.stopPropagation(),true);
+  pop.addEventListener("click",e=>{
+    const b=e.target.closest("button");if(!b)return;
+    if(b.dataset.fill){style(st=>{st.fill={patternType:"solid",fgColor:{rgb:"FF"+b.dataset.fill.slice(1).toUpperCase()}};});return;}
+    if(b.dataset.txt){style(st=>{st.font={...(st.font||{}),color:{rgb:"FF"+b.dataset.txt.slice(1).toUpperCase()}};});return;}
+    if(b.dataset.f){excelQuickFormula(b.dataset.f);return;}
+    act(b.dataset.a);
+  });
+  return pop;
+}
+function style(fn){
+  const sh=excelSheet();if(!sh)return;
+  excelPushUndo();
+  excelEachSelected((a)=>{const c=sh.cells[a]||(sh.cells[a]={v:"",f:"",t:"s"});const s=JSON.parse(JSON.stringify(c.s||{}));fn(s,c);c.s=s;});
+  excelSave();renderExcelWorkbook();
+}
+function act(a){
+  try{
+    const sh=excelSheet();
+    switch(a){
+      case "edit":hidePop();startExcelInlineEdit(excelSelected);break;
+      case "copy":excelCopySelection();say("คัดลอกแล้ว");break;
+      case "cut":excelCutSelection();break;
+      case "paste":excelPasteSelection();break;
+      case "clear":excelClearSelection("values");break;
+      case "bold":{const f=(sh.cells[excelSelected]||{}).s;const on=!(f&&f.font&&f.font.bold);style(s=>{s.font={...(s.font||{}),bold:on};});break;}
+      case "color":$x("xq-sub-sum").classList.remove("on");$x("xq-sub-color").classList.toggle("on");place();break;
+      case "sum":$x("xq-sub-color").classList.remove("on");$x("xq-sub-sum").classList.toggle("on");place();break;
+      case "merge":mergeExcelRange();break;
+      case "rowAbove":insertExcelRow("above");break;
+      case "rowBelow":insertExcelRow("below");break;
+      case "rowDel":deleteExcelRow();break;
+      case "colLeft":insertExcelCol("left");break;
+      case "colRight":insertExcelCol("right");break;
+      case "colDel":deleteExcelCol();break;
+      case "asc":sortExcelByColumn(true);break;
+      case "desc":sortExcelByColumn(false);break;
+      case "undo":excelUndo();break;
+    }
+  }catch(e){console.warn(e);}
+}
+function hidePop(){if(pop)pop.classList.remove("on");}
+function place(){
+  if(!pop||!pop.classList.contains("on"))return;
+  try{
+    const b=excelNormBounds(),tdA=document.querySelector('#excel-grid-wrap td[data-cell="'+excelEncode(b.r1,b.c1)+'"]')||document.querySelector("#excel-grid-wrap td.selected");
+    const tdB=document.querySelector('#excel-grid-wrap td[data-cell="'+excelEncode(b.r2,b.c2)+'"]')||tdA;
+    if(!tdA){hidePop();return;}
+    const ra=tdA.getBoundingClientRect(),rb=tdB.getBoundingClientRect();
+    const top=Math.min(ra.top,rb.top),bottom=Math.max(ra.bottom,rb.bottom),left=Math.min(ra.left,rb.left);
+    const pw=pop.offsetWidth||300,ph=pop.offsetHeight||48;
+    let y=top-ph-8;if(y<52)y=bottom+8;
+    if(y+ph>innerHeight-4)y=Math.max(52,innerHeight-ph-8);
+    pop.style.top=Math.round(y)+"px";pop.style.left=Math.round(Math.max(6,Math.min(left,innerWidth-pw-6)))+"px";
+  }catch(e){hidePop();}
+}
+function showPop(){
+  if(!X.on||(typeof excelDragging!=="undefined"&&excelDragging)||(typeof excelEditingCell!=="undefined"&&excelEditingCell)){hidePop();return;}
+  const ws=$x("excel-grid-wrap");if(!ws||!ws.querySelector("td.selected")){hidePop();return;}
+  ensurePop();pop.classList.add("on");place();
+}
+document.addEventListener("xl-selection",()=>setTimeout(showPop,0));
+const _r=window.renderExcelWorkbook;
+if(typeof _r==="function")window.renderExcelWorkbook=function(){const o=_r.apply(this,arguments);if(X.on){setTitle();setTimeout(()=>{if(pop&&pop.classList.contains("on"))showPop();},0);}return o;};
+document.addEventListener("scroll",()=>{if(pop&&pop.classList.contains("on"))place();},true);
+window.addEventListener("resize",()=>place());
+document.addEventListener("pointerdown",e=>{
+  if(!X.on)return;
+  const t=e.target;
+  if(t.closest&&(t.closest("#xq-pop")))return;
+  if(t.closest&&t.closest("#excel-grid-wrap td[data-cell]"))return hidePop();
+  hidePop();
+},true);
+
+/* ---------- touch: long-press then drag to select a range; double-tap to edit ---------- */
+const TS={timer:null,active:false,sx:0,sy:0};
+document.addEventListener("pointerdown",e=>{
+  if(e.pointerType!=="touch"||!X.on)return;
+  if(!(e.target.closest&&e.target.closest("#excel-grid-wrap td[data-cell]")))return;
+  TS.sx=e.clientX;TS.sy=e.clientY;TS.active=document.body.classList.contains("xfs-sel");
+  clearTimeout(TS.timer);
+  TS.timer=setTimeout(()=>{TS.active=true;TS.timer=null;try{navigator.vibrate&&navigator.vibrate(14);}catch(_){}},260);
+},true);
+document.addEventListener("pointermove",e=>{
+  if(e.pointerType!=="touch"||!TS.timer)return;
+  if(Math.hypot(e.clientX-TS.sx,e.clientY-TS.sy)>9){clearTimeout(TS.timer);TS.timer=null;}
+},true);
+document.addEventListener("touchmove",e=>{if(TS.active&&e.cancelable)e.preventDefault();},{passive:false,capture:true});
+let lastTap={a:"",t:0};
+const endTouch=e=>{
+  clearTimeout(TS.timer);TS.timer=null;
+  const wasSel=TS.active&&!document.body.classList.contains("xfs-sel");TS.active=false;
+  if(e.type!=="pointerup"||e.pointerType!=="touch"||!X.on)return;
+  const td=e.target.closest&&e.target.closest("#excel-grid-wrap td[data-cell]");if(!td)return;
+  const a=td.dataset.cell,now=Date.now();
+  if(a===lastTap.a&&now-lastTap.t<340&&!wasSel){lastTap={a:"",t:0};hidePop();try{startExcelInlineEdit(a);}catch(_){}}
+  else lastTap={a,t:now};
+};
+document.addEventListener("pointerup",endTouch,true);
+document.addEventListener("pointercancel",endTouch,true);
+})();
+
 </script>
 </body>
 </html>
