@@ -4982,7 +4982,7 @@ async function excelPasteSelection(){
       }));
       excelUpdateRef(sh);excelSave();renderExcelWorkbook();excelStatus("วางข้อความจากคลิปบอร์ดแล้ว");return;
     }
-  }catch(e){}
+  }catch(e){toast("เบราว์เซอร์ไม่อนุญาตอ่านคลิปบอร์ด — คัดลอกอีกครั้งแล้วกดค้างที่ช่องเพื่อวาง หรือใช้ปุ่มวางในแถบเครื่องมือ");return;}
   toast("ยังไม่มีข้อมูลในคลิปบอร์ด");
 }
 function excelRemapRows(sh,mapFn){
@@ -5454,7 +5454,7 @@ function xctToggleNote(sheet, force){
   }
 }
 function xctSaveNote(sheet, override){
-  const info = xctActive[sheet]; if (!info) return;
+  const info = xctActive[sheet]; if (!info) return toast("แตะเลือกช่องที่ต้องการใส่หมายเหตุก่อน");
   const val = override !== undefined ? override : ($("xct-ninp-" + sheet)?.value || "").trim();
   if (val) xctNotes[info.key] = val; else delete xctNotes[info.key];
   xctSave();
@@ -5989,23 +5989,43 @@ try {
   // Voice Input (SpeechRecognition th-TH)
   window.aiToggleVoice=function(){
     const SR=window.SpeechRecognition||window.webkitSpeechRecognition;
-    const btn=document.getElementById("ai-mic");
-    if(!SR){if(typeof toast==="function")toast("เบราว์เซอร์นี้ไม่รองรับการสั่งงานด้วยเสียง");return;}
-    if(aiListening&&aiRecog){aiRecog.stop();return;}
-    aiRecog=new SR();
-    aiRecog.lang="th-TH";
-    aiRecog.interimResults=false;
-    aiRecog.maxAlternatives=1;
-    aiListening=true;
-    if(btn)btn.classList.add("listening");
-    aiRecog.onresult=(e)=>{
-      const transcript=e.results?.[0]?.[0]?.transcript||"";
-      const inp=document.getElementById("ai-input");
-      if(inp&&transcript){inp.value=transcript;aiSend();}
+    const btn=document.getElementById("ai-mic"),inp=document.getElementById("ai-input");
+    const say=m=>{try{toast(m);}catch(e){}};
+    if(!SR){if(inp)inp.focus();say("เบราว์เซอร์นี้ไม่มีระบบฟังเสียงในตัว — แตะไอคอนไมค์บนแป้นพิมพ์ (Gboard) เพื่อพูด แล้วกดส่ง");return;}
+    if(aiListening&&aiRecog){try{aiRecog.stop();}catch(e){}return;}
+    let got=false,errored=false,finalText="",lang="th-TH",retried=false;
+    const reset=()=>{aiListening=false;if(btn)btn.classList.remove("listening");};
+    const start=()=>{
+      const r=new SR();aiRecog=r;
+      r.lang=lang;r.interimResults=true;r.maxAlternatives=1;r.continuous=false;
+      aiListening=true;if(btn)btn.classList.add("listening");
+      r.onstart=()=>say("🎤 กำลังฟัง... พูดได้เลย");
+      r.onresult=e=>{
+        let interim="",fin="";
+        for(let i=e.resultIndex;i<e.results.length;i++){const t=e.results[i][0].transcript;if(e.results[i].isFinal)fin+=t;else interim+=t;}
+        if(fin)finalText+=fin;
+        const full=(finalText+interim).trim();
+        if(inp&&full){inp.value=full;inp.style.height="auto";inp.style.height=Math.min(140,inp.scrollHeight)+"px";}
+        if(full)got=true;
+      };
+      r.onerror=e=>{
+        const c=e&&e.error;
+        if(c==="language-not-supported"&&!retried){retried=true;lang="th";return;}
+        errored=true;
+        const m={"not-allowed":"ไม่ได้รับอนุญาตใช้ไมโครโฟน — เปิดสิทธิ์ไมค์ให้เบราว์เซอร์/แอปนี้ในการตั้งค่า และเปิดไฟล์ index.html โดยตรง (ไม่ใช่ในกรอบหน้าเว็บ)","service-not-allowed":"เครื่องนี้ไม่อนุญาตบริการฟังเสียง — ใช้ไมค์บนแป้นพิมพ์ (Gboard) แทน","no-speech":"ไม่ได้ยินเสียงพูด ลองพูดใกล้ไมค์แล้วกดใหม่","audio-capture":"ไม่พบไมโครโฟนในเครื่อง","network":"ระบบฟังเสียงต้องใช้อินเทอร์เน็ต กรุณาตรวจสัญญาณ","aborted":""};
+        const msg=(c in m)?m[c]:"รับเสียงไม่สำเร็จ ("+(c||"ไม่ทราบสาเหตุ")+") ลองใหม่อีกครั้ง";
+        if(msg)say(msg);
+      };
+      r.onend=()=>{
+        reset();
+        const txt=((inp&&inp.value)||"").trim();
+        if(retried&&lang==="th"&&!got&&!errored&&!r._again){r._again=true;lang="th";start();return;}
+        if(got&&txt){const go=()=>{if(aiBusy){setTimeout(go,250);return;}aiSend();};go();}
+        else if(!errored)say("ไม่ได้ยินเสียงพูด ลองใหม่อีกครั้ง");
+      };
+      try{r.start();}catch(e){reset();say("เริ่มฟังเสียงไม่ได้ ลองกดไมค์อีกครั้ง");}
     };
-    aiRecog.onerror=()=>{if(typeof toast==="function")toast("รับเสียงไม่สำเร็จ ลองพูดใหม่อีกครั้งครับ");};
-    aiRecog.onend=()=>{aiListening=false;if(btn)btn.classList.remove("listening");};
-    try{aiRecog.start();}catch(e){aiListening=false;if(btn)btn.classList.remove("listening");}
+    start();
   };
 
   function findStockIndex(name){
@@ -6574,11 +6594,15 @@ ${beefLines||"(ว่าง)"}
     if(a>=0&&b>a){try{return JSON.parse(t.slice(a,b+1));}catch(e){}}
     return null;
   }
+  function fetchT(url,opt,ms){
+    const c=new AbortController(),t=setTimeout(()=>c.abort(),ms||9000);
+    return fetch(url,Object.assign({},opt,{signal:c.signal})).finally(()=>clearTimeout(t));
+  }
   async function llmRequest(system,history,userText){
     const prov=aiCfg.provider||"gemini",key=aiCfg.key;
     if(prov==="claude"){
       const msgs=history.map(h=>({role:h.role==="user"?"user":"assistant",content:h.text})).concat([{role:"user",content:userText}]);
-      const res=await fetch("https://api.anthropic.com/v1/messages",{method:"POST",headers:{"content-type":"application/json","x-api-key":key,"anthropic-version":"2023-06-01","anthropic-dangerous-direct-browser-access":"true"},
+      const res=await fetchT("https://api.anthropic.com/v1/messages",{method:"POST",headers:{"content-type":"application/json","x-api-key":key,"anthropic-version":"2023-06-01","anthropic-dangerous-direct-browser-access":"true"},
         body:JSON.stringify({model:aiCfg.model||"claude-haiku-5-5",max_tokens:1500,temperature:0.1,system,messages:msgs})});
       if(!res.ok)throw new Error("claude "+res.status);
       const d=await res.json();return (d.content||[]).map(x=>x.text||"").join("");
@@ -6586,13 +6610,13 @@ ${beefLines||"(ว่าง)"}
     if(prov==="openai"){
       const url=(aiCfg.base&&/^https?:\/\//.test(aiCfg.base))?aiCfg.base:"https://api.openai.com/v1/chat/completions";
       const msgs=[{role:"system",content:system}].concat(history.map(h=>({role:h.role==="user"?"user":"assistant",content:h.text})),[{role:"user",content:userText}]);
-      const res=await fetch(url,{method:"POST",headers:{"content-type":"application/json","authorization":"Bearer "+key},body:JSON.stringify({model:aiCfg.model||"gpt-4o-mini",temperature:0.1,response_format:{type:"json_object"},messages:msgs})});
+      const res=await fetchT(url,{method:"POST",headers:{"content-type":"application/json","authorization":"Bearer "+key},body:JSON.stringify({model:aiCfg.model||"gpt-4o-mini",temperature:0.1,response_format:{type:"json_object"},messages:msgs})});
       if(!res.ok)throw new Error("openai "+res.status);
       const d=await res.json();return d?.choices?.[0]?.message?.content||"";
     }
     const model=aiCfg.model||"gemini-2.0-flash";
     const contents=history.map(h=>({role:h.role==="user"?"user":"model",parts:[{text:h.text}]})).concat([{role:"user",parts:[{text:userText}]}]);
-    const res=await fetch("https://generativelanguage.googleapis.com/v1beta/models/"+encodeURIComponent(model)+":generateContent?key="+encodeURIComponent(key),{method:"POST",headers:{"Content-Type":"application/json"},
+    const res=await fetchT("https://generativelanguage.googleapis.com/v1beta/models/"+encodeURIComponent(model)+":generateContent?key="+encodeURIComponent(key),{method:"POST",headers:{"Content-Type":"application/json"},
       body:JSON.stringify({systemInstruction:{parts:[{text:system}]},generationConfig:{responseMimeType:"application/json",temperature:0.1},contents})});
     if(!res.ok)throw new Error("gemini "+res.status);
     const d=await res.json();return d?.candidates?.[0]?.content?.parts?.map(p=>p.text||"").join("")||"";
@@ -6649,7 +6673,7 @@ ${beefLines||"(ว่าง)"}
     }
 
     // LLM-first when an API key is configured (flexible spoken-language understanding); falls back to local engine
-    if(aiCfg.key){const handled=await runLLMStage(q);if(handled)return;}
+    if(aiCfg.key){const handled=await runLLMStage(q);if(handled)return;try{toast("AI ออนไลน์ไม่ตอบ ใช้โหมดในเครื่องแทนชั่วคราว");}catch(e){}}
 
     // Beef Freezer <-> Warm transfer in natural Thai: "เบิกเสือ 500 มาตู้วอร์ม" / "ย้ายสันคอจากฟรีซไปวอร์ม 1000"
     let bfM=normQ.match(/(?:เบิก|ย้าย|เอา|ดึง)\s*([^\d]+?)\s*(\d+(?:\.\d+)?)?\s*(?:จาก\s*(?:ตู้)?ฟรีซ)?\s*(?:ไป|มา|เข้า|ลง)\s*(?:ตู้)?วอร์ม\s*(\d+(?:\.\d+)?)?/) ||
@@ -6954,7 +6978,7 @@ ${beefLines||"(ว่าง)"}
 
   window.accessCopyText=function(id,okMsg){
     const el=document.getElementById(id);
-    if(!el||!el.value)return;
+    if(!el||!el.value){if(typeof toast==="function")toast("ยังไม่มีข้อมูลให้คัดลอก — กดสร้างข้อมูลก่อน");return;}
     const done=()=>{if(typeof toast==="function")toast(okMsg||"คัดลอกแล้ว");};
     if(navigator.clipboard?.writeText)navigator.clipboard.writeText(el.value).then(done,()=>{el.select();document.execCommand("copy");done();});
     else{el.select();document.execCommand("copy");done();}
@@ -7135,7 +7159,7 @@ ${beefLines||"(ว่าง)"}
 
   window.openBeefTransfer=function(idx,dir){
     const sel=document.getElementById("bf-tx-idx"),dirEl=document.getElementById("bf-tx-dir"),qtyEl=document.getElementById("bf-tx-qty"),noteEl=document.getElementById("bf-tx-note");
-    if(!sel||!(window.beefStock||[]).length)return;
+    if(!sel||!(window.beefStock||[]).length){if(typeof toast==="function")toast("ยังไม่มีรายการในสต็อกเนื้อ — เพิ่มรายการก่อนจึงจะเบิก/ย้ายตู้ได้");return;}
     sel.innerHTML=window.beefStock.map((it,i)=>`<option value="${i}">${escB(it.name)} (ฟรีซ ${fmtB(it.freezer)} / วอร์ม ${fmtB(it.warm)} ${escB(it.unit||'')})</option>`).join("");
     sel.value=String(idx>=0?idx:0);
     if(dirEl)dirEl.value=dir||"f2w";
@@ -8282,7 +8306,7 @@ function updateProductionSummary(){
   el.textContent=msg;
   let b=$$("nl-link-btn");
   if(!b){b=document.createElement("button");b.type="button";b.id="nl-link-btn";b.className="b ghost compact";b.style.cssText="margin:6px 0 0;font-size:12px";b.textContent="🔗 เชื่อมชื่อวัตถุดิบ (ชื่อสั้น/ชื่อยาว)";b.onclick=()=>openManager();el.insertAdjacentElement("afterend",b);}
-  const btn=$$("production-save-btn");if(btn)btn.disabled=PROD_LOCK.busy||!hasAny;
+  const btn=$$("production-save-btn");if(btn)btn.disabled=PROD_LOCK.busy;
 }
 function pool(p){return p==="beef"?beefArr():stockArr();}
 function reviewDialog(review,done){
@@ -8798,6 +8822,25 @@ st.textContent="button,input,select,textarea,label,summary,a{touch-action:manipu
 document.head.appendChild(st);
 })();
 
+/* 8) Excel features never go silent when the XLSX helper library failed to load: load it on demand and retry */
+(function(){
+  let loading=null;
+  const load=()=>loading||(loading=new Promise((ok,no)=>{
+    const sc=document.createElement("script");
+    sc.src="https://cdn.jsdelivr.net/npm/xlsx-js-style@1.2.0/dist/xlsx.bundle.js";
+    sc.onload=()=>window.XLSX?ok():no(new Error("x"));sc.onerror=()=>{loading=null;no(new Error("x"));};
+    document.head.appendChild(sc);
+  }));
+  ["importStockXlsx","importExcelWorkbook","exportExcelWorkbook","exportBeefXlsx"].forEach(name=>{
+    const f=window[name];if(typeof f!=="function")return;
+    window[name]=function(){
+      if(window.XLSX)return f.apply(this,arguments);
+      const a=arguments,self=this;
+      say("กำลังโหลดตัวช่วย Excel...");
+      load().then(()=>f.apply(self,a)).catch(()=>say("โหลดตัวช่วย Excel ไม่ได้ — ต้องต่อเน็ตครั้งแรกแล้วลองใหม่ (ส่งออกสต็อกเป็น CSV ใช้ได้ออฟไลน์)"));
+    };
+  });
+})();
 </script>
 </body>
 </html>
