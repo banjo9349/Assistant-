@@ -2508,6 +2508,87 @@ window.addEventListener("unhandledrejection", function (event) {
 <div class="toast" id="toast"></div>
 
 <script>
+/* ===== Units: the single source of truth for unit names, conversion and unit-matching regex ===== */
+(function(){
+"use strict";
+const MASS={g:1,mg:0.001,kg:1000,khid:100,oz:28.3495,lb:453.592};
+const VOL={ml:1,l:1000,tsp:5,tbsp:15};
+const SYN={
+  g:["g","gr","gram","grams","กรัม","กรม","ก"],
+  mg:["mg","มก","มิลลิกรัม"],
+  kg:["kg","kgs","kilo","kilogram","กก","กิโล","กิโลกรัม","โล"],
+  khid:["ขีด"],
+  oz:["oz","ออนซ์"],
+  lb:["lb","lbs","ปอนด์"],
+  ml:["ml","มล","มิลลิลิตร","cc","ซีซี"],
+  l:["l","lt","liter","litre","ลิตร"],
+  tsp:["tsp","ช้อนชา"],
+  tbsp:["tbsp","ช้อนโต๊ะ"],
+  "ชิ้น":["ชิ้น","ชิน","pcs","pc","piece","pieces"],
+  "แพ็ค":["แพ็ค","แพค","แพ็ก","pack","pk"],
+  "กล่อง":["กล่อง","box"],"ขวด":["ขวด","bottle"],"ถุง":["ถุง","bag"],"กระป๋อง":["กระป๋อง","can"],"ลัง":["ลัง","crate"],
+  "ฟอง":["ฟอง"],"ห่อ":["ห่อ"],"ซอง":["ซอง"],"ใบ":["ใบ"],"ตัว":["ตัว"],"หัว":["หัว"],"ก้อน":["ก้อน"],"กำ":["กำ"],"เส้น":["เส้น"],
+  "แผ่น":["แผ่น"],"แผง":["แผง"],"ถาด":["ถาด"],"โหล":["โหล"],"อัน":["อัน"],"ชุด":["ชุด"]
+};
+const LABEL={g:"กรัม",mg:"มก.",kg:"กก.",khid:"ขีด",oz:"ออนซ์",lb:"ปอนด์",ml:"มล.",l:"ลิตร",tsp:"ช้อนชา",tbsp:"ช้อนโต๊ะ"};
+const MAP=new Map();
+Object.keys(SYN).forEach(k=>SYN[k].forEach(s=>MAP.set(s,k)));
+
+function clean(u){
+  return String(u==null?"":u).trim().toLowerCase().replace(/[\s.]+/g,"").replace(/[()]/g,"");
+}
+function canon(u){const c=clean(u);if(!c)return "";return MAP.get(c)||c;}
+const isMass=u=>Object.prototype.hasOwnProperty.call(MASS,canon(u));
+const isVolume=u=>Object.prototype.hasOwnProperty.call(VOL,canon(u));
+const isStandard=u=>isMass(u)||isVolume(u);
+function label(u){const c=canon(u);return LABEL[c]||String(u||"").trim();}
+
+/* grams in one `unit` (null when it cannot be known); item.gramsPerUnit wins for non-mass units, volume uses density (default 1 g/ml) */
+function gramsPer(unit,item){
+  const c=canon(unit);
+  if(MASS[c]!=null)return MASS[c];
+  const custom=Number(item&&item.gramsPerUnit);
+  if(Number.isFinite(custom)&&custom>0&&(!item.unit||canon(item.unit)===c))return custom;
+  if(VOL[c]!=null){const d=Number(item&&item.density);return VOL[c]*((Number.isFinite(d)&&d>0)?d:1);}
+  return null;
+}
+function convert(qty,from,to,item){
+  const a=canon(from),b=canon(to),q=Number(qty);
+  if(!Number.isFinite(q)||!a||!b)return {ok:false,qty:q,factor:null};
+  if(a===b)return {ok:true,qty:q,factor:1};
+  if(MASS[a]!=null&&MASS[b]!=null){const f=MASS[a]/MASS[b];return {ok:true,qty:q*f,factor:f};}
+  if(VOL[a]!=null&&VOL[b]!=null){const f=VOL[a]/VOL[b];return {ok:true,qty:q*f,factor:f};}
+  const ga=gramsPer(from,item),gb=gramsPer(to,item);
+  if(ga&&gb&&(MASS[a]!=null||MASS[b]!=null||(item&&Number(item.gramsPerUnit)>0))){const f=ga/gb;return {ok:true,qty:q*f,factor:f,viaWeight:true};}
+  return {ok:false,qty:q,factor:null};
+}
+const factor=(from,to,item)=>{const r=convert(1,from,to,item);return r.ok?r.factor:"";};
+const toGrams=(qty,unit,item)=>{const g=gramsPer(unit,item);return g==null?null:Number(qty)*g;};
+function toBase(qty,unit){
+  const c=canon(unit),q=Number(qty);
+  if(MASS[c]!=null)return {qty:q*MASS[c],unit:"g"};
+  if(c==="ml"||c==="l"||c==="tsp"||c==="tbsp")return {qty:q*VOL[c],unit:"ml"};
+  return {qty:q,unit:String(unit||"").trim()};
+}
+/* regex alternation source (longest first). dots are optional for short abbreviations; lone Thai letters are excluded to avoid eating names */
+function build(std){
+  const out=new Set();
+  Object.keys(SYN).forEach(k=>{
+    if(std&&!(MASS[k]!=null||VOL[k]!=null))return;
+    SYN[k].forEach(s=>{
+      if(s.length===1&&/[\u0E00-\u0E7F]/.test(s))return;
+      const e=s.replace(/[.*+?^${}()|[\]\\]/g,"\\$&");
+      out.add(s.length<=3?e+"\\.?":e);
+    });
+  });
+  if(std)out.add("ก\\.");
+  return [...out].sort((x,y)=>y.length-x.length).join("|");
+}
+window.Units={canon,isMass,isVolume,isStandard,label,gramsPer,convert,factor,toGrams,toBase,src:build(false),srcStd:build(true),MASS,VOL};
+})();
+
+</script>
+<script>
 const KEY = "my_recipes_v3";
 let rows = [];   // {name, orig}
 let dirty = false;
@@ -2767,13 +2848,7 @@ function loadRecipe() { try { setSubSheet('recipe', 'items'); } catch (e) {}
 }
 
 const PROD_LOCK = {busy:false};
-function gramsPerStockUnit(unit,item){
-  const u=String(unit||'').trim().toLocaleLowerCase();
-  if(['g','gram','grams','กรัม'].includes(u))return 1;
-  if(['kg','กก.','กิโลกรัม','กิโล'].includes(u))return 1000;
-  const custom=Number(item?.gramsPerUnit);
-  return Number.isFinite(custom)&&custom>0?custom:null;
-}
+function gramsPerStockUnit(unit,item){return Units.gramsPer(unit,item);}
 function recipeProductionPlan(){return window.NLX?NLX.recipeProductionPlan():{plan:[],beef:[],missing:[],unsupported:[],review:[]};}
 function updateProductionSummary(){if(window.NLX)NLX.updateProductionSummary();}
 function confirmProduction(){if(window.NLX)NLX.confirmProduction();}
@@ -2799,8 +2874,8 @@ function openReceipt(){$('receipt-ov').classList.add('on');receiptReset();}
 function closeReceipt(){$('receipt-ov').classList.remove('on');}
 function receiptReset(){receiptRows=[];receiptFile=null;if($('receipt-paste'))$('receipt-paste').style.display='none';$('receipt-pick').style.display='block';$('receipt-review').style.display='none';$('receipt-status').textContent='รองรับ PDF ที่มีข้อความและภาพบิลที่อ่านได้ชัดเจน ต้องใช้อินเทอร์เน็ตเพื่อโหลดตัวอ่าน PDF/OCR ครั้งแรก';}
 function receiptNum(v){let n=Number(String(v??'').replace(/,/g,''));return Number.isFinite(n)?n:'';}
-function receiptUnitNorm(u){u=String(u||'').trim().toLowerCase();const m={'กิโลกรัม':'kg','กิโล':'kg','กก.':'kg','กก':'kg','กรัม':'g','g.':'g','มิลลิลิตร':'ml','มล.':'ml','มล':'ml','ชิ้น':'ชิ้น','แพ็ค':'แพ็ค','แพค':'แพ็ค','ขวด':'ขวด','ถุง':'ถุง','กล่อง':'กล่อง','ฟอง':'ฟอง','ชิน':'ชิ้น'};return m[u]||u;}
-function receiptFactor(from,to){const a=receiptUnitNorm(from),b=receiptUnitNorm(to);if(a===b)return 1;if(a==='kg'&&b==='g')return 1000;if(a==='g'&&b==='kg')return .001;if(a==='l'&&b==='ml')return 1000;if(a==='ml'&&b==='l')return .001;return '';}
+function receiptUnitNorm(u){return Units.canon(u);}
+function receiptFactor(from,to,item){return Units.factor(from,to,item);}
 async function receiptLoadScript(src,globalName){if(window[globalName])return window[globalName];await new Promise((resolve,reject)=>{const sc=document.createElement('script');sc.src=src;sc.onload=resolve;sc.onerror=()=>reject(new Error('โหลดตัวอ่านเอกสารไม่สำเร็จ กรุณาตรวจอินเทอร์เน็ต'));document.head.appendChild(sc);});return window[globalName];}
 function receiptLinesFromPdf(items){const groups=new Map();items.forEach(it=>{const y=Math.round(it.transform?.[5]||0);if(!groups.has(y))groups.set(y,[]);groups.get(y).push({x:it.transform?.[4]||0,t:it.str||''});});return [...groups.entries()].sort((a,b)=>b[0]-a[0]).map(([y,a])=>a.sort((x,z)=>x.x-z.x).map(x=>x.t).join(' ').replace(/\s+/g,' ').trim()).filter(Boolean).join('\n');}
 async function receiptReadPdf(file){
@@ -2938,7 +3013,7 @@ function receiptParse(text){
  const lines=t.split('\n').map(x=>x.replace(/\s+/g,' ').trim()).filter(Boolean);
  receiptRows=[];
  const seen=new Set();
- const units='กิโลกรัม|กิโล|กก\\.?|kg|กรัม|g\\.?|มิลลิลิตร|มล\\.?|ml|ลิตร|l|แพ็ค|ชิ้น|แผ่น|แผง|ขวด|ถุง|กล่อง|ฟอง|กระป๋อง|ลัง|ห่อ|ถาด|โหล|ซอง|อัน|ใบ|ตัว|หัว|ก้อน|กำ|เส้น|แพ็ก|bag|box|pcs|ชุด';
+ const units=Units.src;
  const skipRe=/(รวมเงิน|รวมทั้งสิ้น|ยอดรวม|ยอดสุทธิ|มูลค่า|ภาษี|vat|ส่วนลด|เงินทอน|รับเงิน|เลขที่|วันที่|เวลา|โทร|ผู้ขาย|ใบกำกับ|ใบเสร็จ|ขอบคุณ|total|subtotal|grand\s*total|tax|cash|change|promptpay|พร้อมเพย์|สาขา|ที่อยู่)/i;
  const pushRow=(rawName,rawQty,rawUnit)=>{
   const nm=receiptCleanName(rawName);
@@ -2994,17 +3069,28 @@ function receiptParse(text){
    const names=lines.filter(l=>!skipRe.test(l)&&/^[\u0E00-\u0E7FA-Za-z][^\d]{1,48}$/.test(l)),qtys=lines.filter(l=>reQ.test(l));
    if(names.length&&names.length===qtys.length)names.forEach((n,i)=>{const m=qtys[i].match(reQ);pushRow(n,m[1],m[2]);});
   }
+  // capture the line amount (last money-looking number such as 700.00) so prices can be updated from the bill
+  try{receiptRows.forEach(r=>{
+   if(r.price!==undefined&&r.price!=='')return;
+   const key=receiptNormName(r.name);if(!key)return;
+   const ix=lines.findIndex(l=>receiptNormName(l).includes(key));if(ix<0)return;
+   const nx=lines[ix+1]||'';
+   const txt=lines[ix]+' '+(/^[\d\s.,xX×฿]/.test(nx)?nx:'');
+   const nums=[...txt.matchAll(/\d{1,3}(?:,\d{3})*\.\d{2}\b|\d+\.\d{2}\b/g)].map(m=>Number(m[0].replace(/,/g,'')));
+   if(nums.length)r.price=nums[nums.length-1];
+  });}catch(e){}
 }
 function drawReceiptRows(){
  const box=$('receipt-rows');if(!box)return;
  box.innerHTML=receiptRows.map((r,i)=>{
  const opts='<option value="new">＋ เพิ่มเป็นวัตถุดิบใหม่</option>'+stock.map((it,j)=>it.name?`<option value="${j}" ${String(r.stockIndex)===String(j)?'selected':''}>${esc(it.name)} (${esc(it.unit||'หน่วย')})</option>`:'').join('');
- const target=r.stockIndex==='new'?'new':stock[Number(r.stockIndex)]?.unit||'',auto=receiptFactor(r.unit,target),factor=r.factor!==''?r.factor:auto;
+ const target=r.stockIndex==='new'?'new':stock[Number(r.stockIndex)]?.unit||'',auto=receiptFactor(r.unit,target,stock[Number(r.stockIndex)]),factor=r.factor!==''?r.factor:auto;
  return `<div class="receipt-line"><div class="receipt-line-head"><b>รายการ ${i+1} ${r.matchLevel==='exact'?'<span style="margin-left:6px;padding:1px 6px;border-radius:4px;background:var(--xl-green-soft);color:var(--xl-green);font-size:10px">ตรงสต็อก 100%</span>':r.matchLevel==='fuzzy'?'<span style="margin-left:6px;padding:1px 6px;border-radius:4px;background:var(--xl-active-soft);color:var(--xl-active);font-size:10px">ใกล้เคียง '+r.matchScore+'% · โปรดตรวจ</span>':'<span style="margin-left:6px;padding:1px 6px;border-radius:4px;background:var(--xl-head-bg);color:var(--xl-head-text);font-size:10px">รายการใหม่</span>'}</b><button class="del" onclick="receiptRows.splice(${i},1);drawReceiptRows()">ลบ</button></div><div class="receipt-grid">
  <label>ชื่อสินค้า<input value="${esc(r.name)}" oninput="receiptRows[${i}].name=this.value"></label>
  <label>จำนวนรับจริง<input type="number" min="0" step="any" value="${r.qty??''}" oninput="receiptRows[${i}].qty=this.value"></label>
  <label>หน่วยตามบิล<input value="${esc(r.unit||'')}" oninput="receiptRows[${i}].unit=this.value;receiptRows[${i}].factor='';drawReceiptRows()"></label>
  <label>จับคู่กับสต็อก<select onchange="receiptRows[${i}].stockIndex=this.value;receiptRows[${i}].factor='';drawReceiptRows()">${opts}</select></label>
+ <label>ยอดเงินบรรทัด ฿ <small>(ไม่บังคับ · ใช้อัปเดตราคา/ต้นทุน)</small><input type="number" min="0" step="any" inputmode="decimal" value="${r.price??''}" oninput="receiptRows[${i}].price=this.value"></label>
  ${r.stockIndex!=='new'&&target&&receiptUnitNorm(target)!==receiptUnitNorm(r.unit)?`<label class="wide">อัตราแปลง: 1 ${esc(r.unit)} = <input type="number" min="0" step="any" value="${factor}" placeholder="ระบุจำนวน ${esc(target)}" oninput="receiptRows[${i}].factor=this.value"> ${esc(target)}</label>`:''}
  </div><div class="receipt-convert">${r.stockIndex==='new'?'จะสร้างวัตถุดิบใหม่โดยใช้หน่วย '+esc(r.unit||'ที่ระบุ'):auto!==''?'แปลงอัตโนมัติได้: '+esc(r.unit)+' × '+auto+' = '+esc(target):'ตรวจสอบอัตราแปลงหน่วยก่อนบันทึก'}${(()=>{if(r.stockIndex==='new')return '';const it=stock[Number(r.stockIndex)];const f=Number(factor),q=Number(r.qty);if(!it||!(q>0)||!(f>0))return '';const b=sNum(it.qty),a=q*f;return '<br><b style="color:var(--xl-green)">คงเหลือเดิม '+fmt(b)+' + รับเข้า '+fmt(a)+' = '+fmt(b+a)+' '+esc(it.unit||'')+'</b>';})()}</div></div>`;
  }).join('')||'<div class="empty">ไม่พบรายการสินค้า กรุณาเพิ่มรายการด้วยตนเอง</div>';
@@ -3015,7 +3101,7 @@ function confirmReceipt(){
  const valid=receiptRows.filter(r=>r.name.trim()&&r.qty!==''&&Number(r.qty)>0);if(!valid.length)return alert('ไม่มีรายการจำนวนรับจริงที่ถูกต้อง');
  const plan=[];
  for(const r of valid){let idx=r.stockIndex==='new'?-1:Number(r.stockIndex),factor=1;
-  if(idx>=0){if(!stock[idx])return alert('มีรายการจับคู่สต็อกไม่ถูกต้อง');const auto=receiptFactor(r.unit,stock[idx].unit||'');factor=r.factor!==''?Number(r.factor):auto;if(!Number.isFinite(factor)||factor<=0)return alert('กรุณาระบุอัตราแปลงหน่วยให้ถูกต้อง: '+r.name);}
+  if(idx>=0){if(!stock[idx])return alert('มีรายการจับคู่สต็อกไม่ถูกต้อง');const auto=receiptFactor(r.unit,stock[idx].unit||'',stock[idx]);factor=r.factor!==''?Number(r.factor):auto;if(!Number.isFinite(factor)||factor<=0)return alert('กรุณาระบุอัตราแปลงหน่วยให้ถูกต้อง: '+r.name);}
   plan.push({r,idx,factor,qty:Number(r.qty)*factor});
  }
  const rawTxt=($('receipt-raw-text')?.value||'').replace(/\s+/g,'');let rawHash='';if(rawTxt){let h=0;for(let k=0;k<rawTxt.length;k++)h=(h*31+rawTxt.charCodeAt(k))|0;rawHash=String(h);if(receiptHistory.some(x=>x.rawHash===rawHash)&&!confirm('ข้อความ/บิลนี้เคยรับเข้าสต็อกไปแล้ว\nหากเป็นการรับของคนละรอบให้กดตกลงเพื่อบวกซ้ำ'))return;}
@@ -3025,9 +3111,10 @@ function confirmReceipt(){
   const before=sNum(it.qty),after=before+x.qty;it.qty=Number(after.toFixed(4));
   stockMoves.unshift({id:'mv_'+rid+'_'+j,itemId:it.id||null,item:it.name,type:'receive',qty:Number(x.qty.toFixed(4)),delta:Number(x.qty.toFixed(4)),before,after,unit:it.unit||x.r.unit,note:`รับจากบิล ${doc||'(ไม่มีเลขที่)'}${supplier?' · '+supplier:''}${note?' · '+note:''}`,user:'',at:now,receiptId:rid});
  });
+ const priceAlerts=[];plan.forEach(x=>{try{if(Number(x.r.price)>0&&x.qty>0&&window.CostCore){const ch=CostCore.recordPrice(x.idx,Number(x.r.price)/x.qty,'bill:'+(doc||''));if(ch)priceAlerts.push(ch);}}catch(e){}});
  stockMoves=stockMoves.slice(0,1500);plan.forEach(x=>{try{if(x.r.matchLevel!=='exact'&&x.idx>=0&&window.NameLink)NameLink.learn(x.r.name,stock[x.idx]);}catch(e){}});receiptHistory.unshift({id:rid,rawHash,docNo:doc,supplier,at:now,note,lines:plan.map(x=>({name:x.r.name,qty:Number(x.r.qty),unit:x.r.unit,stockQty:x.qty,stockUnit:stock[x.idx].unit}))});receiptHistory=receiptHistory.slice(0,500);
  try{localStorage.setItem('receipt_history_v1',JSON.stringify(receiptHistory));}catch(e){}
- saveStock(true);renderStock();renderStockLedger();closeReceipt();toast('รับสินค้าเข้าสต็อกแล้ว '+plan.length+' รายการ');
+ saveStock(true);renderStock();renderStockLedger();closeReceipt();toast('รับสินค้าเข้าสต็อกแล้ว '+plan.length+' รายการ');try{if(priceAlerts.length&&window.CostCore)setTimeout(()=>CostCore.alertMany(priceAlerts),2200);}catch(e){}
 }
 
 /* ===== สแกนสูตรจากรูป ===== */
@@ -3231,7 +3318,7 @@ function parseText(t, keep) {
         let amount = x.amount ?? x.qty ?? x.quantity ?? x.weight ?? "";
         let unit = String(x.unit || x.uom || "");
         const name = String(x.name || x.ingredient || x.item || "").trim();
-        if (!keep && /^(kg|กก\.?|กิโลกรัม|กิโล)$/i.test(unit) && amount !== "") { amount = Number(amount) * 1000; unit = ""; }
+        if (!keep && amount !== "" && Units.isStandard(unit)) { amount = Units.toBase(amount, unit).qty; unit = ""; }
         return {name, amount: amount == null ? "" : amount, unit: keep ? unit : ""};
       }).filter(x => x.name);
     } catch (e) { /* ถ้าไม่ใช่ JSON สมบูรณ์ ให้ลองแยกเป็นบรรทัด */ }
@@ -3252,20 +3339,20 @@ function parseText(t, keep) {
         const unit = cells[numericIndex + 1] || "";
         if (name && Number.isFinite(amount)) {
           let outUnit = keep ? unit : "";
-          if (!keep && /^(kg|กก\.?|กิโลกรัม|กิโล)$/i.test(unit)) amount *= 1000;
+          if (!keep && Units.isStandard(unit)) amount = Units.toBase(amount, unit).qty;
           if (keep && !outUnit) outUnit = "";
           out.push({name, amount, unit:outUnit}); return;
         }
       }
     }
-    const m = line.match(/^(.*?)[\s:：.\-–=]*(\d+(?:[.,]\d+)?)\s*(kg|กก\.?|กิโลกรัม|กิโล|g|กรัม|ก\.|ml|มล\.?|ซีซี|cc)?\s*(.*)$/i);
+    const m = line.match(new RegExp('^(.*?)[\\s:：.\\-–=]*(\\d+(?:[.,]\\d+)?)\\s*(' + Units.srcStd + ')?\\s*(.*)$', 'i'));
     if (!m) { out.push({ name: line.replace(/(?<=[ก-๙])\s+(?=[ก-๙])/g, ""), amount: "", unit: "" }); return; }
     let name = (m[1] || m[4] || "").replace(/[|]+$/g, "").replace(/(?<=[ก-๙])\s+(?=[ก-๙])/g, "").trim();
     let amt = parseFloat(m[2].replace(",", "."));
     const u = (m[3] || "").trim();
     let unit = "";
-    if (keep) unit = /^(kg|กก|กิโล)/i.test(u) ? "กก." : /^(g|กรัม|ก\.)/i.test(u) ? "กรัม" : /^(ml|มล|ซีซี|cc)/i.test(u) ? "มล." : "";
-    else if (/^(kg|กก|กิโล)/i.test(u)) amt *= 1000;
+    if (keep) unit = Units.isStandard(u) ? Units.label(u) : "";
+    else if (Units.isStandard(u)) amt = Units.toBase(amt, u).qty;
     if (keep && !unit && m[1] && m[4] && /^\S{1,12}$/.test(m[4].trim())) unit = m[4].trim().replace(/[|]/g, "");
     out.push({ name, amount: amt, unit });
   });
@@ -3420,7 +3507,7 @@ function renderStock() {
   if(stockFilter==="low") visible=visible.filter(x=>isLow(x.it));
   if(stockFilter==="ok") visible=visible.filter(x=>(x.it.name||"").trim()&&!isLow(x.it));
   if(q) visible=visible.filter(x=>(x.it.name||"").toLocaleLowerCase().includes(q));
-  box.innerHTML = visible.length ? visible.map(({it,i}, rowIdx) => { const ic = itemColor(it); const low = isLow(it); const custom=Number(it.gramsPerUnit)>0?it.gramsPerUnit:""; const isMetric=['g','gram','grams','กรัม','kg','กก.','กิโลกรัม','กิโล'].includes(String(it.unit||'').trim().toLocaleLowerCase()); return `<div class="stock-row-wrap"><div class="srow${low ? " low" : ""}" id="sr${i}" data-kind="stock" data-idx="${i}" onclick="rowTap(event,${i})">
+  box.innerHTML = visible.length ? visible.map(({it,i}, rowIdx) => { const ic = itemColor(it); const low = isLow(it); const custom=Number(it.gramsPerUnit)>0?it.gramsPerUnit:""; const isMetric=Units.isMass(it.unit); return `<div class="stock-row-wrap"><div class="srow${low ? " low" : ""}" id="sr${i}" data-kind="stock" data-idx="${i}" onclick="rowTap(event,${i})">
     <div class="xl-rn">${rowIdx + 1}</div>
     <input data-color="stockName"${ic ? ` data-ic="${esc(ic)}"` : ""} value="${esc(it.name || "")}" placeholder="ชื่อวัตถุดิบ" oninput="stEdit(${i},'name',this.value)">
     <input class="stock-balance" type="number" inputmode="decimal" step="any" value="${it.qty === "" || it.qty == null ? 0 : sNum(it.qty)}" aria-label="ยอดคงเหลือ ${esc(it.name || "")}" title="แก้ยอดคงเหลือได้ตรงช่อง (บันทึกประวัติปรับยอดให้อัตโนมัติ)" onfocus="this.select()" onclick="event.stopPropagation()" onchange="stQtyDirect(${i},this)">
@@ -3428,7 +3515,7 @@ function renderStock() {
     <input data-color="stockUnit" list="units" value="${esc(it.unit || "")}" placeholder="หน่วย" oninput="stEdit(${i},'unit',this.value)">
     <div class="xl-status-cell ${low ? "low" : "ok"}">${low ? "ต้องเติม" : "ปกติ"}</div>
     <details class="stock-item-menu" onclick="event.stopPropagation()"><summary title="ตัวเลือกวัตถุดิบ">⋯</summary><div class="stock-item-menu-content">
-      <div class="stock-conversion"><label for="stock-gpu-${i}">น้ำหนักต่อ 1 หน่วย (กรัม)</label><input id="stock-gpu-${i}" type="number" min="0" step="any" inputmode="decimal" value="${custom}" placeholder="${isMetric?'หน่วยนี้แปลงอัตโนมัติ':'เช่น 1000'}" ${isMetric?'disabled':''} onchange="saveStockGramFactor(${i},this.value)"><small>${isMetric?'กรัม/กิโลกรัมแปลงอัตโนมัติ':'ใช้สำหรับแปลงสูตรจากกรัมเป็นแพ็ก/ขวด/ชิ้น หากไม่กำหนดจะไม่สามารถตัดสต็อกจากสูตรได้'}</small></div>
+      <div class="stock-conversion"><label for="stock-gpu-${i}">น้ำหนักต่อ 1 หน่วย (กรัม)</label><input id="stock-gpu-${i}" type="number" min="0" step="any" inputmode="decimal" value="${custom}" placeholder="${isMetric?'หน่วยนี้แปลงอัตโนมัติ':'เช่น 1000'}" ${isMetric?'disabled':''} onchange="saveStockGramFactor(${i},this.value)"><small>${isMetric?'กรัม/กิโลกรัมแปลงอัตโนมัติ':'ใช้สำหรับแปลงสูตรจากกรัมเป็นแพ็ก/ขวด/ชิ้น หากไม่กำหนดจะไม่สามารถตัดสต็อกจากสูตรได้'}</small></div><div class="stock-conversion"><label for="stock-price-${i}">ราคาต่อ 1 ${esc(it.unit||'หน่วย')} (฿)</label><input id="stock-price-${i}" type="number" min="0" step="any" inputmode="decimal" value="${it.price>0?it.price:''}" placeholder="เช่น 85" onchange="saveStockPrice(${i},this.value)"><small>ใช้คำนวณต้นทุนสูตร (Food Cost) · อัปเดตเองจากบิลที่รับเข้า${it.priceAt?' · ล่าสุด '+new Date(it.priceAt).toLocaleDateString('th-TH'):''}</small></div>
       <div class="stock-row-actions"><button type="button" onclick="event.stopPropagation();moveRow('stock',${i},-1)">เลื่อนขึ้น</button><button type="button" onclick="event.stopPropagation();moveRow('stock',${i},1)">เลื่อนลง</button><button type="button" class="danger" onclick="event.stopPropagation();delStock(${i})">ลบวัตถุดิบ</button></div>
     </div></details></div></div>`; }).join("")
     : '<div class="empty">ไม่พบรายการในตัวกรองนี้</div>';
@@ -3439,8 +3526,7 @@ function renderStock() {
 
 function saveStockGramFactor(i,value){
   const it=stock[i];if(!it)return;
-  const u=String(it.unit||'').trim().toLocaleLowerCase();
-  if(['g','gram','grams','กรัม','kg','กก.','กิโลกรัม','กิโล'].includes(u)){
+  if(Units.isMass(it.unit)){
     it.gramsPerUnit=null;
   }else{
     const n=value===''?null:Number(value);
@@ -3866,8 +3952,8 @@ ywIds.forEach(k=>{const el=$("yw-"+k);if(el)el.addEventListener("input",ywCalcUi
 $("yw-date").value=new Date().toISOString().slice(0,10);
 
 /* ===== สำรอง/กู้คืนข้อมูล ===== */
-function exportBackup(){const data={version:3,exportedAt:new Date().toISOString(),recipes:getSaved(),stock:stock,stockMoves:stockMoves,productions:productionHistory,cats:cats,colors:fieldColors,highlight:rowHl,yieldWaste:ywRecords(),buttonLabels:buttonLabels,excelTemplate:excelBook,beefStock:window.beefStock||[],beefLog:window.beefLog||[],tableLayouts:(window.xtlExport?xtlExport():{}),cellStyles:xctStyles,cellNotes:xctNotes};const blob=new Blob([JSON.stringify(data,null,2)],{type:"application/json"});const url=URL.createObjectURL(blob);const a=document.createElement("a");a.href=url;a.download="kitchen-recipe-stock-backup-"+new Date().toISOString().slice(0,10)+".json";a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);toast("สร้างไฟล์สำรองแล้ว");}
-function importBackup(input){const f=input.files&&input.files[0];input.value="";if(!f)return;const reader=new FileReader();reader.onload=()=>{try{const d=JSON.parse(reader.result);if(!d||typeof d!=="object"||(!d.recipes&&!Array.isArray(d.stock)))throw new Error("รูปแบบไฟล์ไม่ถูกต้อง");if(!confirm("นำเข้าข้อมูลสำรองหรือไม่? รายการที่ไม่มีในไฟล์สำรองจะยังอยู่ ส่วนรายการชื่อซ้ำจะถูกแทนที่ด้วยข้อมูลในไฟล์"))return;if(d.recipes&&typeof d.recipes==="object"){const cur=normLocal(getSaved());Object.keys(d.recipes).forEach(n=>{const v=d.recipes[n];cur[n]=Array.isArray(v)?{rows:v,ratio:1,at:Date.now()}:Object.assign({},v,{at:Date.now()});});localStorage.setItem(KEY,JSON.stringify(cur));Object.keys(d.recipes).forEach(syncPush);}if(Array.isArray(d.stock)){d.stock.forEach(x=>{const it=Object.assign({orderQty:"",checked:false},x),nm=(it.name||"").trim(),ex=nm&&stock.find(y=>(y.name||"").trim()===nm);if(ex)Object.assign(ex,it);else stock.push(it);});saveStock(true);}if(Array.isArray(d.stockMoves)){const ids=new Set(stockMoves.map(x=>x.id));d.stockMoves.forEach(x=>{if(x&&x.id&&!ids.has(x.id)){stockMoves.push(x);ids.add(x.id);}});saveStock(true);}if(Array.isArray(d.cats)){d.cats.forEach(c=>{if(!c||!/^[A-Za-z0-9_-]+$/.test(c.id||"")||!okHex(c.color))return;const e=cats.find(x=>x.id===c.id);if(e){e.name=String(c.name||"");e.color=c.color;}else cats.push({id:c.id,name:String(c.name||""),color:c.color});});saveStock(true);}if(Array.isArray(d.productions)){const ids=new Set(productionHistory.map(x=>x.id));d.productions.forEach(x=>{if(x&&x.id&&!ids.has(x.id)){productionHistory.push(x);ids.add(x.id);}});saveStock(true);}if(d.colors&&typeof d.colors==="object"){fieldColors=Object.assign({},COLOR_DEFAULTS,d.colors);localStorage.setItem(COLOR_KEY,JSON.stringify(fieldColors));}if(d.buttonLabels&&typeof d.buttonLabels==="object"){buttonLabels=Object.assign({},d.buttonLabels);localStorage.setItem(BUTTON_LABEL_KEY,JSON.stringify(buttonLabels));prepareButtonLabels();}if(d.highlight&&typeof d.highlight==="object"){rowHl=Object.assign({},HL_DEFAULT,d.highlight);try{localStorage.setItem(HL_KEY,JSON.stringify(rowHl));}catch(e){}applyRowHl();loadRowHlUi();}if(d.excelTemplate&&Array.isArray(d.excelTemplate.sheets)){excelBook=d.excelTemplate;excelSheetIndex=0;excelSelected="A1";try{localStorage.setItem(EXCEL_TEMPLATE_KEY,JSON.stringify(excelBook));}catch(e){}}if(Array.isArray(d.yieldWaste)){const cur=ywRecords(),byId=new Map(cur.map(x=>[x.id,x]));d.yieldWaste.forEach(x=>{if(x&&x.id)byId.set(x.id,x);});try{localStorage.setItem(YW_KEY,JSON.stringify(Array.from(byId.values())));}catch(e){}}if(Array.isArray(d.beefStock)&&d.beefStock.length){window.beefStock=d.beefStock;if(Array.isArray(d.beefLog))window.beefLog=d.beefLog;try{saveBeefStock();}catch(e){}try{renderBeefStock();}catch(e){}}if(d.tableLayouts&&window.xtlImport)xtlImport(d.tableLayouts);if(d.cellStyles&&typeof d.cellStyles==="object"){Object.assign(xctStyles,d.cellStyles);if(d.cellNotes)Object.assign(xctNotes,d.cellNotes);xctSave();}updateList();renderStock();renderStockLedger();applyAllColors();ywRender();if(excelBook)renderExcelWorkbook();toast("นำเข้าข้อมูลสำรองแล้ว");}catch(e){alert("นำเข้าไม่สำเร็จ: "+e.message);}};reader.readAsText(f);}
+function exportBackup(){const data={version:3,exportedAt:new Date().toISOString(),recipes:getSaved(),stock:stock,stockMoves:stockMoves,productions:productionHistory,cats:cats,colors:fieldColors,highlight:rowHl,yieldWaste:ywRecords(),buttonLabels:buttonLabels,excelTemplate:excelBook,beefStock:window.beefStock||[],beefLog:window.beefLog||[],tableLayouts:(window.xtlExport?xtlExport():{}),costMeta:(window.CostCore?CostCore.exportMeta():{}),cellStyles:xctStyles,cellNotes:xctNotes};const blob=new Blob([JSON.stringify(data,null,2)],{type:"application/json"});const url=URL.createObjectURL(blob);const a=document.createElement("a");a.href=url;a.download="kitchen-recipe-stock-backup-"+new Date().toISOString().slice(0,10)+".json";a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);toast("สร้างไฟล์สำรองแล้ว");}
+function importBackup(input){const f=input.files&&input.files[0];input.value="";if(!f)return;const reader=new FileReader();reader.onload=()=>{try{const d=JSON.parse(reader.result);if(!d||typeof d!=="object"||(!d.recipes&&!Array.isArray(d.stock)))throw new Error("รูปแบบไฟล์ไม่ถูกต้อง");if(!confirm("นำเข้าข้อมูลสำรองหรือไม่? รายการที่ไม่มีในไฟล์สำรองจะยังอยู่ ส่วนรายการชื่อซ้ำจะถูกแทนที่ด้วยข้อมูลในไฟล์"))return;if(d.recipes&&typeof d.recipes==="object"){const cur=normLocal(getSaved());Object.keys(d.recipes).forEach(n=>{const v=d.recipes[n];cur[n]=Array.isArray(v)?{rows:v,ratio:1,at:Date.now()}:Object.assign({},v,{at:Date.now()});});localStorage.setItem(KEY,JSON.stringify(cur));Object.keys(d.recipes).forEach(syncPush);}if(Array.isArray(d.stock)){d.stock.forEach(x=>{const it=Object.assign({orderQty:"",checked:false},x),nm=(it.name||"").trim(),ex=nm&&stock.find(y=>(y.name||"").trim()===nm);if(ex)Object.assign(ex,it);else stock.push(it);});saveStock(true);}if(Array.isArray(d.stockMoves)){const ids=new Set(stockMoves.map(x=>x.id));d.stockMoves.forEach(x=>{if(x&&x.id&&!ids.has(x.id)){stockMoves.push(x);ids.add(x.id);}});saveStock(true);}if(Array.isArray(d.cats)){d.cats.forEach(c=>{if(!c||!/^[A-Za-z0-9_-]+$/.test(c.id||"")||!okHex(c.color))return;const e=cats.find(x=>x.id===c.id);if(e){e.name=String(c.name||"");e.color=c.color;}else cats.push({id:c.id,name:String(c.name||""),color:c.color});});saveStock(true);}if(Array.isArray(d.productions)){const ids=new Set(productionHistory.map(x=>x.id));d.productions.forEach(x=>{if(x&&x.id&&!ids.has(x.id)){productionHistory.push(x);ids.add(x.id);}});saveStock(true);}if(d.colors&&typeof d.colors==="object"){fieldColors=Object.assign({},COLOR_DEFAULTS,d.colors);localStorage.setItem(COLOR_KEY,JSON.stringify(fieldColors));}if(d.buttonLabels&&typeof d.buttonLabels==="object"){buttonLabels=Object.assign({},d.buttonLabels);localStorage.setItem(BUTTON_LABEL_KEY,JSON.stringify(buttonLabels));prepareButtonLabels();}if(d.highlight&&typeof d.highlight==="object"){rowHl=Object.assign({},HL_DEFAULT,d.highlight);try{localStorage.setItem(HL_KEY,JSON.stringify(rowHl));}catch(e){}applyRowHl();loadRowHlUi();}if(d.excelTemplate&&Array.isArray(d.excelTemplate.sheets)){excelBook=d.excelTemplate;excelSheetIndex=0;excelSelected="A1";try{localStorage.setItem(EXCEL_TEMPLATE_KEY,JSON.stringify(excelBook));}catch(e){}}if(Array.isArray(d.yieldWaste)){const cur=ywRecords(),byId=new Map(cur.map(x=>[x.id,x]));d.yieldWaste.forEach(x=>{if(x&&x.id)byId.set(x.id,x);});try{localStorage.setItem(YW_KEY,JSON.stringify(Array.from(byId.values())));}catch(e){}}if(Array.isArray(d.beefStock)&&d.beefStock.length){window.beefStock=d.beefStock;if(Array.isArray(d.beefLog))window.beefLog=d.beefLog;try{saveBeefStock();}catch(e){}try{renderBeefStock();}catch(e){}}if(d.tableLayouts&&window.xtlImport)xtlImport(d.tableLayouts);if(d.costMeta&&window.CostCore)CostCore.importMeta(d.costMeta);if(d.cellStyles&&typeof d.cellStyles==="object"){Object.assign(xctStyles,d.cellStyles);if(d.cellNotes)Object.assign(xctNotes,d.cellNotes);xctSave();}updateList();renderStock();renderStockLedger();applyAllColors();ywRender();if(excelBook)renderExcelWorkbook();toast("นำเข้าข้อมูลสำรองแล้ว");}catch(e){alert("นำเข้าไม่สำเร็จ: "+e.message);}};reader.readAsText(f);}
 
 renderStock(); renderStockLedger(); renderProductionHistory(); applyAllColors(); updateProductionSummary();
 
@@ -5685,7 +5771,7 @@ try {
     const D={"ศูนย์":0,"หนึ่ง":1,"นึง":1,"เอ็ด":1,"สอง":2,"ยี่":2,"สาม":3,"สี่":4,"ห้า":5,"หก":6,"เจ็ด":7,"แปด":8,"เก้า":9};
     const M={"สิบ":10,"ร้อย":100,"พัน":1000,"หมื่น":10000,"แสน":100000,"ล้าน":1000000};
     const re=/(?:ศูนย์|หนึ่ง|นึง|เอ็ด|สอง|ยี่|สาม|สี่|ห้า|หก|เจ็ด|แปด|เก้า|สิบ|ร้อย|พัน|หมื่น|แสน|ล้าน)+/g;
-    const unit="(?=\\s*(?:กรัม|กก|กิโล|โล|ลิตร|มล|ขีด|ชิ้น|ถุง|ขวด|แพ็ค|แพ็ก|กล่อง|ฟอง|กระป๋อง|อัน|ซอง|ลัง|ห่อ|แผ่น|ใบ|ตัว|หัว|ก้อน))";
+    const unit="(?=\\s*(?:"+Units.src+"))";
     return t.replace(new RegExp(re.source+unit,"g"),run=>{
       const toks=run.match(/ศูนย์|หนึ่ง|นึง|เอ็ด|สอง|ยี่|สาม|สี่|ห้า|หก|เจ็ด|แปด|เก้า|สิบ|ร้อย|พัน|หมื่น|แสน|ล้าน/g)||[];
       let total=0,cur=0,have=false;
@@ -6146,15 +6232,10 @@ try {
 
   // Unified structured action executor (used by both offline parser & Gemini Agent)
   function convQty(it,qty,unit){
-    const u0=String(unit||"").trim().toLowerCase(),s0=String(it.unit||"").trim().toLowerCase();
-    if(!u0||u0===s0||!Number.isFinite(qty))return {ok:false,qty};
-    const nm={"กก.":"kg","กก":"kg","กิโล":"kg","กิโลกรัม":"kg","โล":"kg","kg":"kg","กรัม":"g","g":"g","ขีด":"khid","ลิตร":"l","l":"l","มล.":"ml","มล":"ml","ml":"ml"};
-    const U=nm[u0]||u0,S=nm[s0]||s0,base={kg:1000,g:1,khid:100,l:1000,ml:1};
-    const fam=x=>(x==="kg"||x==="g"||x==="khid")?"w":(x==="l"||x==="ml")?"v":x;
-    if(base[U]&&base[S]&&fam(U)===fam(S)){const q=qty*base[U]/base[S];return {ok:true,qty:Number(q.toFixed(4)),note:q===qty?"":"(แปลง "+qty+" "+unit+" → "+Number(q.toFixed(2))+" "+(it.unit||"")+")"};}
-    const g=(typeof gramsPerStockUnit==="function")?gramsPerStockUnit(it.unit,it):null;
-    if(base[U]&&fam(U)==="w"&&g&&g>0&&!base[S]){const q=qty*base[U]/g;return {ok:true,qty:Number(q.toFixed(4)),note:"(แปลง "+qty+" "+unit+" → "+Number(q.toFixed(2))+" "+(it.unit||"")+")"};}
-    return {ok:false,qty};
+    const r=Units.convert(qty,unit,it.unit,it);
+    if(!r.ok)return {ok:false,qty};
+    const q=Number(r.qty.toFixed(4));
+    return {ok:true,qty:q,note:r.factor===1?"":"(แปลง "+qty+" "+unit+" → "+Number(q.toFixed(2))+" "+(it.unit||"")+")"};
   }
   function aiAmbiguousReply(act,e){
     const acts=e.cands.map(n=>({label:n,type:"link",alias:e.name,canonical:n,act:Object.assign({},act,{name:n})}));
@@ -6346,7 +6427,7 @@ try {
 
   // Offline single-clause parser
   // ===== Flexible local NLU: sentence -> [name, quantity, unit, verb] groups (no fixed word order) =====
-  const SP_UNITS="กรัม|กก\\.|กก|กิโลกรัม|กิโล|โล|ขีด|ลิตร|มล\\.|มล|ชิ้น|ถุง|ขวด|แพ็ค|แพ็ก|กล่อง|ฟอง|กระป๋อง|อัน|ซอง|ลัง|ห่อ|แผ่น|ใบ|ตัว|หัว|ก้อน|kg|ml|g|l";
+  const SP_UNITS=Units.src;
   const SP_VERBS=[
     ["set_order",["สั่งเพิ่ม","สั่งซื้อ","ต้องซื้อ","ต้องสั่ง","สั่ง"]],
     ["set_par",["ขั้นต่ำ","ต่ำสุด","ตั้งเตือน"]],
@@ -6429,7 +6510,7 @@ try {
 
   function parseOfflineClause(raw,ctx){
     const text=toArabicDigits(raw).trim();
-    const uList="(กรัม|กก\\.|กิโล|กิโลกรัม|ขีด|ลิตร|มล\\.|ชิ้น|ถุง|ขวด|แพ็ค|แพ็ก|กล่อง|ฟอง|กระป๋อง|อัน|ซอง)";
+    const uList="("+Units.src+")";
 
     if(/(ซ่อนเครื่องมือ|โหมดสะอาด|ลดความรก|ซ่อนปุ่ม)/.test(text)){
       if(typeof cleanMode!=="undefined"&&!cleanMode)return executeStructuredAction({op:"toggle_clean"});
@@ -8722,6 +8803,134 @@ const endTouch=e=>{
 };
 document.addEventListener("pointerup",endTouch,true);
 document.addEventListener("pointercancel",endTouch,true);
+})();
+
+</script>
+<script>
+/* ===== Food cost: prices per stock unit, price history/alerts, recipe costing (inspired by JTMWi/foodcost concepts; own implementation) ===== */
+(function(){
+"use strict";
+const $c=id=>document.getElementById(id);
+const E=s=>String(s==null?"":s).replace(/&/g,"&amp;").replace(/"/g,"&quot;").replace(/</g,"&lt;");
+const say=m=>{try{toast(m);}catch(e){}};
+const META_KEY="ss_cost_meta_v1";
+let META={target:30,recipes:{}};
+try{const m=JSON.parse(localStorage.getItem(META_KEY)||"null");if(m&&typeof m==="object")META=Object.assign(META,m);}catch(e){}
+if(!META.recipes)META.recipes={};
+const saveMeta=()=>{try{localStorage.setItem(META_KEY,JSON.stringify(META));}catch(e){}};
+const baht=n=>Number.isFinite(n)?n.toLocaleString("th-TH",{minimumFractionDigits:2,maximumFractionDigits:2}):"—";
+const stockArr=()=>(typeof stock!=="undefined"&&Array.isArray(stock))?stock:[];
+
+/* ----- price recording (with history and change alerts) ----- */
+function recordPrice(idx,price,source){
+  const it=stockArr()[idx];const p=Number(price);
+  if(!it||!Number.isFinite(p)||p<=0)return null;
+  const old=Number(it.price)||0;
+  it.price=Number(p.toFixed(4));it.priceAt=Date.now();
+  it.priceHist=(Array.isArray(it.priceHist)?it.priceHist:[]);
+  if(!old||Math.abs(p-old)>1e-9)it.priceHist.unshift({at:Date.now(),price:it.price,src:source||"manual"});
+  it.priceHist=it.priceHist.slice(0,12);
+  return old>0&&Math.abs(p-old)>1e-9?{item:it,old,now:p,pct:(p-old)/old*100}:null;
+}
+function recipesUsing(it){
+  const out=[];
+  try{
+    const saved=getSaved()||{};
+    Object.keys(saved).forEach(name=>{
+      const d=saved[name],rr=Array.isArray(d)?d:(d&&d.rows)||[];
+      if(rr.some(r=>{const x=NameLink.resolve(r.name,stockArr());return x.idx>=0&&stockArr()[x.idx]===it&&x.level!=="fuzzy"&&x.level!=="ambiguous";}))out.push(name);
+    });
+  }catch(e){}
+  return out;
+}
+function alertChange(ch){
+  if(!ch||Math.abs(ch.pct)<5)return;
+  const used=recipesUsing(ch.item);
+  say((ch.pct>0?"⚠ ราคา “":"ราคา “")+ch.item.name+"” "+(ch.pct>0?"ขึ้น ":"ลง ")+Math.abs(ch.pct).toFixed(1)+"%"+(used.length?" · กระทบ "+used.length+" สูตร: "+used.slice(0,3).join(", "):""));
+}
+window.saveStockPrice=function(i,v){
+  const it=stockArr()[i];if(!it)return;
+  if(String(v).trim()===""){delete it.price;delete it.priceAt;saveStock(true);say("ล้างราคาแล้ว");renderCost();return;}
+  const n=Number(v);if(!Number.isFinite(n)||n<0)return alert("ราคาต้องเป็นตัวเลขไม่ติดลบ");
+  const ch=n>0?recordPrice(i,n,"manual"):null;
+  if(n===0){it.price=0;}
+  saveStock(true);renderCost();alertChange(ch);
+  if(!ch)say("บันทึกราคาแล้ว");
+};
+function alertMany(list){
+  const a=(list||[]).filter(x=>Math.abs(x.pct)>=5).sort((x,y)=>Math.abs(y.pct)-Math.abs(x.pct));
+  if(!a.length)return;
+  const t=a[0],used=recipesUsing(t.item);
+  say((t.pct>0?"⚠ ราคา “":"ราคา “")+t.item.name+"” "+(t.pct>0?"ขึ้น ":"ลง ")+Math.abs(t.pct).toFixed(1)+"%"+(a.length>1?" (และอีก "+(a.length-1)+" รายการที่ราคาเปลี่ยน)":"")+(used.length?" · กระทบ "+used.length+" สูตร":""));
+}
+window.CostCore={recordPrice,alertChange,alertMany,meta:()=>META,exportMeta:()=>JSON.parse(JSON.stringify(META)),importMeta:o=>{if(o&&typeof o==="object"){META=Object.assign({target:30,recipes:{}},o);saveMeta();renderCost();}}};
+
+/* ----- recipe costing ----- */
+function compute(){
+  const st=stockArr(),lines=[],missing=[];let total=0;
+  (typeof rows!=="undefined"?rows:[]).forEach((r,ri)=>{
+    const name=String(r.name||"").trim();if(!name)return;
+    const raw=Number(r.orig);if(!(raw>0))return;
+    const grams=raw*rowRatio(r);
+    const res=NameLink.resolve(name,st);
+    const L={name,grams,idx:-1,item:null,cost:null,note:""};
+    if(res.idx>=0&&res.level!=="none"){
+      L.idx=res.idx;L.item=st[res.idx];L.fuzzy=(res.level==="fuzzy"||res.level==="ambiguous");
+      const f=Units.gramsPer(L.item.unit||"g",L.item);
+      const price=Number(L.item.price);
+      if(f==null)L.note="ไม่รู้น้ำหนักต่อหน่วย ("+(L.item.unit||"-")+")";
+      else if(!(price>0))L.note="ยังไม่มีราคา";
+      else{L.unitsUsed=grams/f;L.cost=L.unitsUsed*price;total+=L.cost;}
+    }else L.note="ไม่พบในสต็อก";
+    if(L.cost==null)missing.push(L);
+    lines.push(L);
+  });
+  return {lines,missing,total};
+}
+function recipeKey(){return String(($c("recipe-name")&&$c("recipe-name").value)||"").trim()||"(สูตรปัจจุบัน)";}
+function metaFor(){const k=recipeKey();return META.recipes[k]||(META.recipes[k]={servings:1,sell:""});}
+window.costSet=function(key,v){
+  const m=metaFor();
+  if(key==="target"){const n=Number(v);META.target=n>0&&n<100?n:30;}
+  else if(key==="servings"){const n=Number(v);m.servings=n>0?n:1;}
+  else if(key==="sell"){m.sell=v===""?"":Number(v);}
+  saveMeta();renderCost();
+};
+function renderCost(){
+  const box=$c("cost-body");if(!box)return;
+  const C=compute(),m=metaFor(),sv=Number(m.servings)>0?Number(m.servings):1;
+  const perServ=C.total/sv,sell=Number(m.sell),fc=sell>0?perServ/sell*100:null,tgt=Number(META.target)||30;
+  const sug=perServ>0?perServ/(tgt/100):null;
+  const chip=fc==null?"":`<span class="cost-chip ${fc<=tgt?"ok":"bad"}">Food Cost ${fc.toFixed(1)}% ${fc<=tgt?"✓ ตามเป้า":"✗ เกินเป้า "+tgt+"%"}</span>`;
+  box.innerHTML=`<div class="cost-grid">
+    <label>ทำได้กี่ที่เสิร์ฟ<input type="number" min="1" step="any" inputmode="decimal" value="${sv}" onchange="costSet('servings',this.value)"></label>
+    <label>ราคาขายต่อที่เสิร์ฟ (฿)<input type="number" min="0" step="any" inputmode="decimal" value="${m.sell===""||m.sell==null?"":m.sell}" onchange="costSet('sell',this.value)"></label>
+    <label>เป้า Food Cost (%)<input type="number" min="1" max="99" step="any" inputmode="decimal" value="${tgt}" onchange="costSet('target',this.value)"></label></div>
+  <div class="cost-sum"><div><small>ต้นทุนรวมสูตร</small><b>฿ ${baht(C.total)}</b></div><div><small>ต้นทุนต่อที่เสิร์ฟ</small><b>฿ ${baht(perServ)}</b></div><div><small>ราคาขายแนะนำ (ที่ ${tgt}%)</small><b>${sug?"฿ "+baht(sug):"—"}</b></div>${sell>0?`<div><small>กำไรขั้นต้นต่อที่เสิร์ฟ</small><b>฿ ${baht(sell-perServ)}</b></div>`:""}</div>
+  ${chip?`<div style="margin:6px 0">${chip}</div>`:""}
+  ${C.missing.length?`<div class="cost-warn">⚠ ต้นทุนยังไม่ครบ ${C.missing.length} รายการ (ยอดรวมต่ำกว่าจริง) — ใส่ราคาในตารางด้านล่าง</div>`:""}
+  <div class="cost-wrap"><table class="cost-t"><thead><tr><th>วัตถุดิบ</th><th>ปริมาณ (g)</th><th>ราคา/หน่วยสต็อก (฿)</th><th>ต้นทุน (฿)</th></tr></thead><tbody>${
+    C.lines.map(l=>`<tr><td>${E(l.name)}${l.item&&l.item.name!==l.name?`<br><small>= ${E(l.item.name)}${l.fuzzy?" ⚠ ตรวจชื่อ":""}</small>`:""}</td><td class="n">${Number(l.grams.toFixed(1)).toLocaleString("th-TH")}</td><td class="n">${l.idx>=0?`<input type="number" min="0" step="any" inputmode="decimal" value="${l.item.price>0?l.item.price:""}" placeholder="฿/${E(l.item.unit||"หน่วย")}" onchange="saveStockPrice(${l.idx},this.value)">`:"—"}</td><td class="n">${l.cost!=null?baht(l.cost):`<small>${E(l.note)}</small>`}</td></tr>`).join("")||'<tr><td colspan="4" class="empty">ยังไม่มีวัตถุดิบในสูตร</td></tr>'}</tbody></table></div>
+  <div class="cost-hint">ราคาที่กรอกคือราคาต่อ 1 หน่วยของวัตถุดิบในสต็อก (เช่น ฿/กก.) ระบบแปลงเป็นกรัมเอง · ราคาอัปเดตอัตโนมัติจากบิลที่รับเข้า</div>`;
+}
+window.renderCost=renderCost;
+
+/* ----- UI mount ----- */
+const css=document.createElement("style");
+css.textContent=`#cost-card summary{cursor:pointer;font-weight:800;padding:8px 2px}.cost-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:8px;margin:6px 0}
+.cost-grid label{display:flex;flex-direction:column;font-size:11.5px;font-weight:700;gap:3px}.cost-grid input,.cost-t input{box-sizing:border-box;width:100%;padding:7px;border:1px solid var(--line,#ccc);border-radius:8px;background:var(--card,#fff);color:var(--text);font-size:14px}
+.cost-sum{display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:8px;margin:8px 0}.cost-sum div{background:var(--xl-head-bg,#f6ebe2);border-radius:10px;padding:8px}.cost-sum small{display:block;font-size:10.5px;color:var(--muted)}.cost-sum b{font-size:15px}
+.cost-chip{display:inline-block;padding:4px 10px;border-radius:14px;font-weight:800;font-size:12.5px}.cost-chip.ok{background:#dcfce7;color:#166534}.cost-chip.bad{background:#fee2e2;color:#991b1b}
+.cost-warn{background:#fef3c7;color:#92400e;border-radius:8px;padding:7px 9px;font-size:12px;margin:6px 0}.cost-wrap{overflow-x:auto}.cost-t{width:100%;border-collapse:collapse;font-size:12.5px;min-width:430px}.cost-t th,.cost-t td{border:1px solid var(--line,#ddd);padding:5px 6px}.cost-t th{background:var(--xl-head-bg,#f6ebe2)}.cost-t td.n{text-align:right}.cost-hint{font-size:11px;color:var(--muted);margin-top:6px}`;
+document.head.appendChild(css);
+(function mount(){
+  const anchor=$c("production-summary");if(!anchor||$c("cost-card"))return;
+  const d=document.createElement("details");d.id="cost-card";d.className="card";d.style.marginTop="10px";
+  d.innerHTML='<summary>💰 ต้นทุนสูตร (Food Cost)</summary><div id="cost-body"></div>';
+  d.addEventListener("toggle",()=>{if(d.open)renderCost();});
+  const host=$c("nl-link-btn")||anchor;host.insertAdjacentElement("afterend",d);
+})();
+document.addEventListener("input",e=>{const t=e.target;if(t&&(t.matches&&(t.matches("#list input,#ratio-input,#recipe-name"))))clearTimeout(window.__costT),window.__costT=setTimeout(()=>{const d=$c("cost-card");if(d&&d.open)renderCost();},300);});
 })();
 
 </script>
